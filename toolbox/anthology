@@ -1,0 +1,1459 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>流動美術館</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;1,300&family=Noto+Serif+TC:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+
+  <style>
+    /* =========================================================
+       1. 礦物顏料與手工和紙色彩系統
+       ========================================================= */
+    :root {
+      --bg-base: #E8E2D7;
+      --ink: #1C1B19;
+      --ink-soft: rgba(28, 27, 25, 0.56);
+      --ink-faint: rgba(28, 27, 25, 0.14);
+      --accent: #9A4336;
+      --accent-render: var(--accent);
+
+      --font-serif: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+      --font-latin: "Cormorant Garamond", Georgia, serif;
+
+      --ease-silk: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    [data-theme="dark"] {
+      --bg-base: #111110;
+      --ink: #E5DFD5;
+      --ink-soft: rgba(229, 223, 213, 0.52);
+      --ink-faint: rgba(229, 223, 213, 0.13);
+      /* 暗室下自動調和為柔和礦物微光，避免刺眼或過暗 */
+      --accent-render: color-mix(in srgb, var(--accent) 72%, #EDE7DD);
+    }
+
+    /* =========================================================
+       2. 基礎設定
+       ========================================================= */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      font-size: 16px;
+      background-color: var(--bg-base);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+      scroll-behavior: smooth;
+    }
+
+    body {
+      min-height: 100dvh;
+      font-family: var(--font-serif);
+      background-color: var(--bg-base);
+      color: var(--ink);
+      overflow-x: hidden;
+      transition: background-color 1s var(--ease-silk), color 1s var(--ease-silk);
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    ::selection {
+      background: var(--accent-render);
+      color: #F4EFE6;
+    }
+
+    /* =========================================================
+       3. WebGL 流動畫布 + 藝術質感紋理層
+       ========================================================= */
+    #atelier-gl {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* 柔邊暗角，營造美術館展廳聚光氛圍 */
+    .vignette-veil {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 1;
+      background: radial-gradient(
+        ellipse 85% 80% at 50% 45%,
+        transparent 45%,
+        rgba(20, 18, 15, 0.065) 100%
+      );
+      transition: opacity 0.8s ease;
+    }
+
+    [data-theme="dark"] .vignette-veil {
+      background: radial-gradient(
+        ellipse 85% 80% at 50% 45%,
+        transparent 38%,
+        rgba(0, 0, 0, 0.42) 100%
+      );
+    }
+
+    /* SVG 隱藏濾鏡（提供水墨微瀾懸停效果） */
+    .svg-defs {
+      position: absolute;
+      width: 0;
+      height: 0;
+      pointer-events: none;
+    }
+
+    /* =========================================================
+       4. 自訂流動光環游標（僅桌機）
+       ========================================================= */
+    .fluid-cursor {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 1px solid var(--ink-soft);
+      pointer-events: none;
+      z-index: 999;
+      opacity: 0;
+      transition: width 0.55s var(--ease-silk),
+                  height 0.55s var(--ease-silk),
+                  border-color 0.45s ease,
+                  background-color 0.45s ease,
+                  opacity 0.4s ease;
+    }
+
+    .fluid-cursor.is-hover {
+      width: 74px;
+      height: 74px;
+      border-color: var(--accent-render);
+      background-color: color-mix(in srgb, var(--accent-render) 8%, transparent);
+    }
+
+    .fluid-cursor.is-reading {
+      width: 8px;
+      height: 8px;
+      border-color: transparent;
+      background-color: var(--accent-render);
+      opacity: 0.75;
+    }
+
+    @media (hover: none), (pointer: coarse) {
+      .fluid-cursor { display: none !important; }
+    }
+
+    /* =========================================================
+       5. 極簡空中導覽（無多餘文字與按鈕框）
+       ========================================================= */
+    .topbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 50;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: max(26px, env(safe-area-inset-top)) clamp(24px, 5vw, 72px) 16px;
+      pointer-events: none;
+    }
+
+    .topbar > * {
+      pointer-events: auto;
+    }
+
+    .brand-mark {
+      background: none;
+      border: none;
+      color: var(--ink);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      padding: 6px 0;
+      font-family: var(--font-latin);
+      font-style: italic;
+      font-size: 0.96rem;
+      letter-spacing: 0.16em;
+      opacity: 0.72;
+      transition: opacity 0.4s ease;
+    }
+
+    .brand-mark:hover {
+      opacity: 1;
+    }
+
+    .brand-orb {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background-color: var(--accent-render);
+      box-shadow: 0 0 14px color-mix(in srgb, var(--accent-render) 55%, transparent);
+      transition: background-color 0.8s ease, transform 0.6s var(--ease-silk);
+      animation: orbBreathe 4.5s ease-in-out infinite;
+    }
+
+    @keyframes orbBreathe {
+      0%, 100% { transform: scale(1); opacity: 0.8; }
+      50% { transform: scale(1.38); opacity: 1; }
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .ghost-btn {
+      background: none;
+      border: none;
+      color: var(--ink);
+      cursor: pointer;
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      opacity: 0.62;
+      transition: opacity 0.35s ease, transform 0.55s var(--ease-silk);
+    }
+
+    .ghost-btn:hover {
+      opacity: 1;
+      transform: scale(1.1);
+    }
+
+    .moon-glyph {
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      border: 1.2px solid currentColor;
+      background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+      transition: transform 0.7s var(--ease-silk);
+    }
+
+    [data-theme="dark"] .moon-glyph {
+      transform: rotate(180deg);
+    }
+
+    /* 閱讀極細墨線進度 */
+    .ink-progress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 1.5px;
+      background: var(--accent-render);
+      transform-origin: left center;
+      transform: scaleX(0);
+      z-index: 60;
+      opacity: 0;
+      transition: opacity 0.45s ease, background-color 0.8s ease;
+    }
+
+    .ink-progress.is-visible {
+      opacity: 0.85;
+    }
+
+    /* =========================================================
+       6. 流動展廳首頁：無框線、直書懸浮空間雕塑
+       ========================================================= */
+    .stage {
+      position: relative;
+      z-index: 2;
+      min-height: 100dvh;
+    }
+
+    .gallery-space {
+      position: relative;
+      min-height: 100dvh;
+      width: 100%;
+      padding: clamp(100px, 14vh, 150px) clamp(26px, 8vw, 130px) clamp(90px, 12vh, 130px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* 漂浮於空間中的極細動線絲線 */
+    .ambient-thread {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 1;
+      opacity: 0.32;
+    }
+
+    .installations {
+      position: relative;
+      width: 100%;
+      max-width: 1180px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-around;
+      align-items: center;
+      gap: clamp(64px, 10vw, 130px) clamp(40px, 9vw, 140px);
+    }
+
+    /* 單件懸浮裝置：完全沒有框線，僅由文字、留白與光影構成 */
+    .artwork-node {
+      --node-accent: #9A4336;
+      --node-accent-render: var(--node-accent);
+      position: relative;
+      cursor: pointer;
+      display: flex;
+      align-items: flex-start;
+      gap: clamp(18px, 2.5vw, 32px);
+      padding: 20px 16px;
+      user-select: none;
+      transition: transform 0.9s var(--ease-silk), opacity 0.6s ease;
+      will-change: transform;
+    }
+
+    [data-theme="dark"] .artwork-node {
+      --node-accent-render: color-mix(in srgb, var(--node-accent) 72%, #EDE7DD);
+    }
+
+    /* 不對稱高低錯落節奏，打破死板水平排列 */
+    @media (min-width: 760px) {
+      .artwork-node:nth-child(odd) {
+        transform: translateY(-4.5vh);
+      }
+      .artwork-node:nth-child(even) {
+        transform: translateY(6.5vh);
+      }
+    }
+
+    /* 背後的巨型漂浮漢字氣韻印記（低飽和、紙滲透感） */
+    .node-ghost {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-54%, -52%);
+      font-family: var(--font-serif);
+      font-weight: 500;
+      font-size: clamp(9.5rem, 19vw, 17rem);
+      line-height: 1;
+      color: var(--node-accent-render);
+      opacity: 0.11;
+      pointer-events: none;
+      filter: blur(0.6px);
+      transition: opacity 0.85s var(--ease-silk),
+                  transform 1.1s var(--ease-silk),
+                  filter 0.8s ease;
+      animation: ghostFloat 9s ease-in-out infinite;
+    }
+
+    .artwork-node:nth-child(even) .node-ghost {
+      animation-delay: -4.2s;
+      transform: translate(-42%, -46%);
+    }
+
+    @keyframes ghostFloat {
+      0%, 100% { margin-top: 0px; }
+      50% { margin-top: -12px; }
+    }
+
+    /* 懸停時印記滲墨放大，並套用輕微水墨波紋濾鏡 */
+    .artwork-node:hover .node-ghost,
+    .artwork-node:active .node-ghost {
+      opacity: 0.24;
+      filter: url(#ink-ripple);
+      transform: translate(-50%, -52%) scale(1.09);
+    }
+
+    /* 細微垂直絲線與編號 */
+    .node-rail {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      padding-top: 6px;
+    }
+
+    .node-num {
+      font-family: var(--font-latin);
+      font-style: italic;
+      font-size: 0.95rem;
+      letter-spacing: 0.16em;
+      color: var(--ink-soft);
+      transition: color 0.5s ease, transform 0.6s var(--ease-silk);
+    }
+
+    .node-hair {
+      width: 1px;
+      height: clamp(44px, 7vh, 72px);
+      background: linear-gradient(to bottom, var(--ink-faint), transparent);
+      transform-origin: top center;
+      transition: height 0.7s var(--ease-silk), background 0.6s ease;
+    }
+
+    .artwork-node:hover .node-num {
+      color: var(--node-accent-render);
+    }
+
+    .artwork-node:hover .node-hair {
+      height: clamp(68px, 10vh, 105px);
+      background: linear-gradient(to bottom, var(--node-accent-render), transparent);
+    }
+
+    /* 直排詩意作品名稱 */
+    .node-title {
+      position: relative;
+      z-index: 2;
+      writing-mode: vertical-rl;
+      text-orientation: upright;
+      font-family: var(--font-serif);
+      font-weight: 400;
+      font-size: clamp(1.95rem, 3.6vw, 2.95rem);
+      letter-spacing: 0.34em;
+      line-height: 1.4;
+      color: var(--ink);
+      transition: letter-spacing 0.9s var(--ease-silk),
+                  color 0.6s ease,
+                  transform 0.8s var(--ease-silk);
+    }
+
+    .artwork-node:hover .node-title {
+      letter-spacing: 0.44em;
+      transform: translateY(-6px);
+    }
+
+    /* 作品首字點綴小點：極克制地暗示該篇主題色 */
+    .node-seal {
+      position: relative;
+      z-index: 2;
+      align-self: flex-end;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background-color: var(--node-accent-render);
+      opacity: 0.55;
+      margin-bottom: 10px;
+      transition: transform 0.6s var(--ease-silk), opacity 0.5s ease;
+    }
+
+    .artwork-node:hover .node-seal {
+      opacity: 1;
+      transform: scale(1.65);
+    }
+
+    /* 柔和淡化未選中的其他作品（聚焦感） */
+    .installations:has(.artwork-node:hover) .artwork-node:not(:hover) {
+      opacity: 0.38;
+      filter: blur(0.6px);
+    }
+
+    /* =========================================================
+       7. 作品閱讀室（沉靜、雕塑首字與流暢段落節奏）
+       ========================================================= */
+    .reading-room {
+      display: none;
+      opacity: 0;
+      padding: clamp(112px, 16vh, 170px) clamp(24px, 7vw, 110px) clamp(110px, 18vh, 175px);
+    }
+
+    .reading-room.is-active {
+      display: block;
+    }
+
+    .essay-frame {
+      max-width: 650px;
+      margin: 0 auto;
+    }
+
+    /* 閱讀室標頭：極簡無框線，以直書／橫排對位營造形式美 */
+    .essay-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: clamp(56px, 10vh, 104px);
+      padding-bottom: clamp(26px, 4.5vh, 42px);
+      border-bottom: 1px solid var(--ink-faint);
+    }
+
+    .essay-num {
+      display: block;
+      font-family: var(--font-latin);
+      font-style: italic;
+      font-size: 1.05rem;
+      letter-spacing: 0.2em;
+      color: var(--accent-render);
+      margin-bottom: 16px;
+    }
+
+    .essay-title {
+      font-weight: 400;
+      font-size: clamp(1.9rem, 4.4vw, 2.95rem);
+      letter-spacing: 0.2em;
+      line-height: 1.35;
+    }
+
+    .essay-body {
+      font-size: clamp(1.05rem, 1.3vw, 1.15rem);
+      line-height: 2.12;
+      letter-spacing: 0.05em;
+      font-weight: 300;
+    }
+
+    .essay-body p {
+      margin-bottom: 2em;
+      text-align: justify;
+      text-justify: inter-ideograph;
+    }
+
+    /* 攝影家分節標題：如畫廊牆面微刻銘牌 */
+    .essay-chapter {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      margin: 4em 0 2.1em;
+      font-size: 0.88rem;
+      font-weight: 500;
+      letter-spacing: 0.42em;
+      color: var(--ink-soft);
+    }
+
+    .essay-chapter:first-child {
+      margin-top: 0;
+    }
+
+    .essay-chapter::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: linear-gradient(to right, var(--ink-faint), transparent);
+    }
+
+    /* ---------------------------------------------------------
+       核心要求：每篇文章首字不同顏色 + 較大字體 + 溫潤文藝滲墨感
+       --------------------------------------------------------- */
+    .dropcap-float .essay-dropcap {
+      float: left;
+      font-size: clamp(4.1rem, 8.2vw, 5.6rem);
+      line-height: 0.84;
+      font-weight: 600;
+      color: var(--accent-render);
+      margin: 0.08em 0.26em 0.04em -0.04em;
+      padding-right: 0.04em;
+      letter-spacing: 0;
+      opacity: 0.94;
+      text-shadow: 0 12px 34px color-mix(in srgb, var(--accent-render) 18%, transparent);
+    }
+
+    /* 短句首段（如「大海死了。」）：雕塑立柱對齊 */
+    .dropcap-monument {
+      display: flex;
+      align-items: baseline;
+      gap: 0.24em;
+      margin-bottom: 2.4em !important;
+      text-align: left !important;
+    }
+
+    .dropcap-monument .essay-dropcap {
+      font-size: clamp(4.5rem, 10.5vw, 6.8rem);
+      line-height: 0.8;
+      font-weight: 600;
+      color: var(--accent-render);
+      flex-shrink: 0;
+      opacity: 0.94;
+      text-shadow: 0 14px 36px color-mix(in srgb, var(--accent-render) 18%, transparent);
+    }
+
+    .dropcap-monument .dropcap-tail {
+      font-size: clamp(1.18rem, 1.9vw, 1.38rem);
+      letter-spacing: 0.14em;
+    }
+
+    /* 閱讀室底部切換 */
+    .essay-footer {
+      margin-top: clamp(80px, 14vh, 140px);
+      padding-top: 32px;
+      border-top: 1px solid var(--ink-faint);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .essay-nav {
+      background: none;
+      border: none;
+      color: var(--ink-soft);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 0;
+      font-family: var(--font-serif);
+      font-size: 0.92rem;
+      letter-spacing: 0.18em;
+      transition: color 0.4s ease, transform 0.6s var(--ease-silk);
+    }
+
+    .essay-nav:hover { color: var(--ink); }
+    .essay-nav.prev:hover { transform: translateX(-6px); }
+    .essay-nav.next:hover { transform: translateX(6px); }
+
+    .essay-nav .arrow {
+      font-family: var(--font-latin);
+      font-size: 1.1rem;
+      color: var(--accent-render);
+    }
+
+    /* =========================================================
+       8. 手機版響應式空間編排
+       ========================================================= */
+    @media (max-width: 759px) {
+      .gallery-space {
+        padding: 104px 26px 88px;
+        align-items: flex-start;
+      }
+
+      .installations {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 64px;
+        padding-top: 4vh;
+      }
+
+      .artwork-node:nth-child(odd) {
+        align-self: flex-start;
+        margin-left: 4vw;
+      }
+
+      .artwork-node:nth-child(even) {
+        align-self: flex-end;
+        margin-right: 4vw;
+        flex-direction: row-reverse;
+      }
+
+      .node-title {
+        font-size: 1.85rem;
+        letter-spacing: 0.28em;
+      }
+
+      .node-ghost {
+        font-size: 8.8rem;
+        opacity: 0.13;
+      }
+
+      .reading-room {
+        padding: 102px 22px 96px;
+      }
+
+      .essay-body {
+        font-size: 1.03rem;
+        line-height: 2;
+      }
+
+      .dropcap-float .essay-dropcap {
+        font-size: 3.75rem;
+        margin: 0.08em 0.22em 0.02em 0;
+      }
+    }
+
+    .is-hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- SVG 水墨微瀾位移濾鏡 -->
+  <svg class="svg-defs" aria-hidden="true">
+    <defs>
+      <filter id="ink-ripple" x="-15%" y="-15%" width="130%" height="130%">
+        <feTurbulence id="turbulence" type="fractalNoise" baseFrequency="0.015 0.025" numOctaves="2" result="noise" seed="3" />
+        <feDisplacementMap in="SourceGraphic" in2="noise" scale="7" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </defs>
+  </svg>
+
+  <!-- 實時 WebGL 光影和紙質感背景 -->
+  <canvas id="atelier-gl" aria-hidden="true"></canvas>
+  <div class="vignette-veil" aria-hidden="true"></div>
+
+  <!-- 空間流動細線 -->
+  <svg class="ambient-thread" viewBox="0 0 1200 800" preserveAspectRatio="none" aria-hidden="true">
+    <path id="thread-path" d="M -40 520 Q 340 310 620 430 T 1260 260" fill="none" stroke="currentColor" stroke-width="0.6" stroke-opacity="0.28" />
+  </svg>
+
+  <!-- 光環游標 -->
+  <div class="fluid-cursor" id="fluid-cursor" aria-hidden="true"></div>
+
+  <!-- 閱讀墨線進度 -->
+  <div class="ink-progress" id="ink-progress" aria-hidden="true"></div>
+
+  <!-- 極簡懸浮導覽 -->
+  <header class="topbar">
+    <button class="brand-mark" id="home-btn" aria-label="返回展廳">
+      <span class="brand-orb"></span>
+      <span id="top-index">I — II</span>
+    </button>
+
+    <div class="top-actions">
+      <button class="ghost-btn is-hidden" id="back-btn" aria-label="返回">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3">
+          <path d="M19 12H5M11 6l-6 6 6 6"/>
+        </svg>
+      </button>
+      <button class="ghost-btn" id="theme-btn" aria-label="切換光影">
+        <span class="moon-glyph"></span>
+      </button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- 流動展廳首頁 -->
+    <section class="gallery-space" id="gallery-space">
+      <div class="installations" id="installations"></div>
+    </section>
+
+    <!-- 作品閱讀室 -->
+    <article class="reading-room" id="reading-room">
+      <div class="essay-frame">
+        <header class="essay-head">
+          <div>
+            <span class="essay-num" id="essay-num"></span>
+            <h1 class="essay-title" id="essay-title"></h1>
+          </div>
+        </header>
+
+        <div class="essay-body" id="essay-body"></div>
+
+        <footer class="essay-footer" id="essay-footer"></footer>
+      </div>
+    </article>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
+
+  <script>
+    /* ============================================================================
+       ★ 作品資料庫（日後新增文章只需在下方陣列複製貼上一個 { ... } 區塊即可）
+       - id: 網址代稱
+       - index: 展覽編號（如 "01", "02", "03"）
+       - roman: 羅馬或序號標記（如 "I", "II", "III"）
+       - title: 作品名稱
+       - accentColor: 礦物顏料主色（影響該篇首字顏色與展廳光暈）
+       - mood: 0 = 銀鹽微光流動（攝影家狂想曲）, 1 = 深海波瀾（三種瘋子）
+       - content: 純文字內文（空一行即分段；行首加 "## " 即為章節小標）
+       ============================================================================ */
+    const ARTICLES = [
+      {
+        id: "photographer-rhapsody",
+        index: "01",
+        roman: "I",
+        title: "攝影家狂想曲",
+        accentColor: "#9A4336", // 氧化硃砂（暗房紅褐）
+        mood: 0,
+        content: `
+## 森山大道
+
+與一座碩大的城市交媾需要一臺相機。看一個又一個行人橫越著永遠橫越不了的斑馬線，他們都卸下了平時用以販賣的表情──一張張光禿禿的臉龐，五官如標本似的，精緻地陳列其上。想要探手摩娑，卻盈手都是粗糙不堪的銀鹽顆粒，仿佛有一種沙沙沙沙的聲音在耳畔縈迴著，那是接收不到信號的微弱的呼喊。喀嚓。喀嚓。東京的街頭躁動不安地受精了。這座城市好像甚麼都很銳利。因此之故，我才放棄對焦，因為對焦是一種徹頭徹尾的妄想症，清晰的影像在顯影之後亦不過是清晰的幻象。下雨了，遠方矗立的大廈像一條條套著黑絲襪的腿高高地舉著，其上的光屑漸漸聚攏成光暈，又濕冷又黏稠。今夜，東京似乎有了一隻眼睛。一場在枕上夭折的曉夢後，淚和垢糊成了一片。但一切已經來不及了，在鏡頭的搖晃中，我失去了這座城市，這座城市也失去了我。只賸下漆黑繼續膨脹，欲望繼續膨脹。
+
+## 杉本博司
+
+一乘谷昨日才是秋天，今日卻已入冬了。聽說此地曾有一場大火，燒得佛閣堂舍都化為餵飼歷史的灰燼。鋪在地上的雪白皚皚的，恍似一塊無字碑，為塵寰的男女垂下不言之大教。至於遠方的山谷，亙古亙今都沒有名字。我仰臥雪上，天是慘白的，山是墨青的，一間木屋，很冷。雪漫天地下著，我數至第十三片便沒有再數下去了，因為想起那個大海的緣故。又平靜，又深邃，即便將它倒轉為天空亦無礙。隨後，我登上了石階，雪愈下愈大，下得何其寂靜，就像屏住了呼吸，下得沒有一點聲息。崖際是杉木長椅，只有雪，沒有人。俯瞰下方，純白的畫卷裡，一個撐著傘的路人徑直走過，然後白的仍然永恆地白著。我架起了一臺大畫幅相機，等候了好久好久，卻不知道為了甚麼。底片最後沒有曝光，我沒有按快門，只是任由時間在我身上冉冉顯影，但誰都看不見。一陣刺痛隱約襲來，是腳跟皸裂了，我就回去了，留下了一行笨拙的腳印。
+
+## 川內倫子
+
+一隻夏蟬吃飽了陽光後就反肚了。彌留之際，牠看到一場盛大的煙火祭。
+
+那是一個炎熱的仲夏，有走動的鄰家小女孩沐浴在午後的陽光裡，有一個熟透的西瓜裂開了一縫鮮紅的瓜肉，有滿野的小山菊正嫩黃地晃動著。連鄉村自身都懶洋洋起來，偶爾，不知誰家簷前的風鈴被微風打擾了午睡，發出清脆的夢囈。一個女子正摩娑著女嬰的大腿，那根汁液飽滿的白蘿蔔，讓人有種垂涎三尺的錯覺。她心血來潮，撥了一通電話到老家。響了兩三聲，沒有人接聽，她便隨即掛斷了，拄著拐杖的老人是不可以匆忙走路的。八十六歲了。人到中年，女子便學會告誡自己兩件事：一，要相信阿蘇火山在野燒後必能重生的；二，不能在煎荷包蛋時總聯想起翕張的魚嘴了。
+
+煙火祭今晚便開始了，要把午餐後的碗碟洗乾淨，做好家務。夏蟬被女子掃進簸箕後，剛滿歲的女嬰張開了喉嚨，呱呱哭喊：媽──媽──。
+
+## 劉濤
+
+今晚是除夕，在合肥的街頭，有個七八歲的孩子被他媽大罵了一頓：你敢再他媽的不合格看看？看我打不打死你！孩子穿著鼓脹的檸檬色羽絨服，一把淚一把鼻涕地抽噎著，活像一隻待宰割的雛雞。雞母的目光就跟她的鬈髮和飛沫一樣，潑辣兇悍，張牙舞爪。她由斜乜到直瞪，又由直瞪到厲聲倒數：三！
+
+二！一！新年快樂！商場門口的年輕男女紛紛高舉啤酒罐，一飲而盡。沒多久，人潮散去。大街小巷一片狼藉，髒紅亂綠的鋁罐被踩得坑坑窪窪，兔耳朵頭箍的廉價鑽石在溝渠旁邊閃閃發亮，大大小小的紙屑散落一地，繽紛得活像這場盛大派對的鼻垢。清潔工手裡攥著一把大竹掃帚，刷刷地打掃著大街。他搖了搖頭說：新年快樂！我幹你媽！
+
+孩子不禁啞然失笑，倒流的鼻涕骨碌嗆進了喉嚨。他媽一掌摑下去——一個大大的巴掌烙在孩子的左頰。
+
+就像他身後一堵破落的灰牆上漫漶的紅漆大字。
+        `
+      },
+      {
+        id: "three-madmen",
+        index: "02",
+        roman: "II",
+        title: "三種瘋子",
+        accentColor: "#315773", // 普魯士深海青灰
+        mood: 1,
+        content: `
+大海死了。
+
+有時候，我真想為大海辦一場孤獨的喪禮——在廣袤而無何有之沙灘，就只搬一張木椅，端坐終日，像看默劇一般瞻仰大海的遺容。弔客們紛紛探詢大海的死因，然而色相永遠無法丈量大海的藍；赫茲亦無法定義海浪的悲嚎。我該如何解釋，在大海之死面前，解剖學何其單薄，又何其無力，一把再鋒利的手術刀，剜開海水後還是更小單位的海水。
+
+村莊的祭司確信大海有復活的可能。
+
+他總是盯著陀錶上的分分秒秒流逝，他追逐的太陽不在天上，在掌上。
+
+他立誓要趕得及在有生之年為每片即生即滅的浪花命名。他說，待每片浪花的名字重新移植到人們的記憶，大海便會恢復蔚藍，然後人們就會牙牙學語一般，重新學會「蔚藍」的發音與含義。
+
+在那個烏托邦裡，人們開始明白三角函數無法解釋「白髮三千丈」之所以「緣愁似個長」的原因，有人會從殉道的角度研究飛蛾撲火的偉大，有人會隨意用子夜的燈是一條未穿衣裳的小河代替打招呼，有人即使洞悉聖誕老人是個謊話但仍然選擇由衷相信，甚至有人會用愛去詮釋及證立能量守恆定律。
+
+然而，祭司不知不覺陷入了一個悖論，在他盯著陀錶趕路之際，鳥托邦便已經徹底坍塌了。不知道他有沒有想過一個巨大的泡沫只是膨脹了的脆弱，彼岸的世界已經不是神的國了，人也不是神的子民了。
+
+「大海死了，與我何干。」這句話，是一群無神論者的口頭禪。
+
+他們住在另一個鳥托邦，結著端正的領帶，將傑尼亞穿成了皮膚——人體面積最大的器官。對於大海之死，他們的態度是漠然的，因為他們終其一生都沒擁有過一雙看過大海的眼睛。這群無神論者對格子有瘋狂的執迷，最崇尚的藝術家是蒙德里安，卻沒有閱讀藝術史的習慣。日與夜交替一次，是八萬六千四百個格子，他們致力於用生活論證在生活中馬賽克自己之必要。他們熱衷向玫瑰發號施令，以及滔滔論證珍惜時間的重要性。
+
+他們說，珍惜是俘虜的同義詞，所謂珍惜時間，就是俘虜時間，那麼你就能成為時間的王。
+
+但我從不珍惜時間。
+
+當時間被珍惜，它就被俘虜，而俘虜是暴力的，絕對的秩序本身就是一種犯罪。因此，我總是憐憫囚禁在原稿紙的文字。
+
+為此，我總是流淚，因為淚水自遠古開始便是海水的近親，我希望用小小的玻璃瓶收集一滴眼淚，待它結成鹽晶的時候，好好回想起大海也曾是你我的故鄉。即便已經是肆中之枯魚了，卻仍然能蜷曲身體，舔舔自己，以喚回那段關於大海的記憶。
+
+他們聽而不聞。
+
+而一群沒有名字的群體則聞而不聽。
+
+我不懂畫畫，否則假如我能為他們畫一隻專門聽海風的耳朵，他們會記得呼呼是海風的聲音；呼嚕是他們聽海風時打盹的聲音。
+
+這樣，他們便不再每日都在格子站俯首等待著一個格子將他們從一個格子轉移到另一個格子。格子的光芒便不再在漫無邊際的黑暗裡，孵出了一顆顆面孔不一的蛋。一張又一張的面孔亦無由從靈魂中像蛋衣一樣被剝離出來，儼如一口又一口失去表情的井。
+
+或許你以為只有遺忘，才能接受石矢生活中一切的荒謬——譬如在一個糧食匱乏的城市，努力無視遍地的餓殍，並說服自己扮演研究用甚麼器具煮成的白米飯最軟糯是必要的。或許，你曾經想過擊鼓鳴之，但到後來你卻從字典中找到「和光同塵」去證明自己不是一個瘋子。從此，沒有了「你」，只有「你們」。你們的世界絢麗多彩，惟獨缺少了白。
+
+所以，你們眼中的我，是一種斷裂的漆黑嗎？
+
+因為，我是一匹來自大海的斑馬啊。
+
+我仍然在你們當中尋找喜歡栽花卻從不憂慮花注定枯零的你。
+
+我誤闖城市很多年了，已經不再將瀝青路上的斑馬線誤認作同類並匍匐其上諦聽它的心跳，不再在密集而又相似的格子裡面因迷路而悵惘，因為我知道在城市裡，往直走便會找到唯一的出路。
+
+那麼多年了，我不過在等待一個水至而不去的某誰，一個明白美有韜光養晦和張牙舞爪之分的某誰，一個不會問我斑馬為何會從大海來的某誰。不是我固執，我只是不想辜負那天生的黑白相間的條紋，世人不知道我連入眠都是站著的。假如有一天，我是說假如，萬一讓我在燈火稀落之處找到你，請答應我，我們要相期於一年之後在某個街角會面。屆時你是琉璃蛺蝶也好，是抹香鯨也無礙。我們不要說話，直至離別都不要說一句話，然後相忘於江湖。
+
+不知道你是否聽說過呢？近來那座矗立在城市盡頭的風車快要被拆卸了。為此，我又流了一場淚。
+
+但我知道，掉過淚後，我又會踽踽獨行——朝向青山。每走過一片森林，我便會篩出日光，向樹蔭解釋著星辰的夢幻，然後達達離去。
+
+我始終相信，我不是唯一在困乏中多情的斑馬。
+
+大海是死了。但我在哪裡，大海就在哪裡。
+        `
+      }
+    ];
+
+    /* ============================================================================
+       流動美術館核心引擎
+       ============================================================================ */
+    const hasGSAP = typeof window.gsap !== "undefined";
+    if (hasGSAP && typeof window.ScrollTrigger !== "undefined") {
+      gsap.registerPlugin(ScrollTrigger);
+    }
+
+    const dom = {
+      root: document.documentElement,
+      canvas: document.getElementById("atelier-gl"),
+      gallerySpace: document.getElementById("gallery-space"),
+      installations: document.getElementById("installations"),
+      readingRoom: document.getElementById("reading-room"),
+      essayNum: document.getElementById("essay-num"),
+      essayTitle: document.getElementById("essay-title"),
+      essayBody: document.getElementById("essay-body"),
+      essayFooter: document.getElementById("essay-footer"),
+      topIndex: document.getElementById("top-index"),
+      homeBtn: document.getElementById("home-btn"),
+      backBtn: document.getElementById("back-btn"),
+      themeBtn: document.getElementById("theme-btn"),
+      progress: document.getElementById("ink-progress"),
+      cursor: document.getElementById("fluid-cursor"),
+      threadPath: document.getElementById("thread-path")
+    };
+
+    let currentIndex = null;
+
+    // ---------------------------------------------------------
+    // 1. WebGL 實時流動光影與手工紙張質感着色的引擎
+    // ---------------------------------------------------------
+    const shaderEngine = (() => {
+      const gl = dom.canvas.getContext("webgl", { alpha: false, antialias: false });
+      if (!gl) return { setAccent: () => {}, setMood: () => {}, setTheme: () => {} };
+
+      const vsSource = `
+        attribute vec2 a_pos;
+        varying vec2 v_uv;
+        void main() {
+          v_uv = a_pos * 0.5 + 0.5;
+          gl_Position = vec4(a_pos, 0.0, 1.0);
+        }
+      `;
+
+      const fsSource = `
+        precision mediump float;
+        varying vec2 v_uv;
+
+        uniform vec2 u_res;
+        uniform float u_time;
+        uniform vec2 u_mouse;
+        uniform vec3 u_base;
+        uniform vec3 u_accent;
+        uniform float u_dark;
+        uniform float u_mood;
+
+        float hash(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p = rot * p * 2.02;
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        void main() {
+          vec2 aspect = vec2(u_res.x / max(u_res.y, 1.0), 1.0);
+          vec2 p = v_uv * aspect;
+          vec2 m = u_mouse * aspect;
+
+          // 流動液態霧氣與美術館天窗明暗
+          float t = u_time * 0.11;
+          vec2 q = vec2(
+            fbm(p * 1.45 + vec2(t * 0.7, -t * 0.4)),
+            fbm(p * 1.45 + vec2(-t * 0.5, t * 0.6) + 3.7)
+          );
+          float mist = fbm(p * 1.2 + q * 1.35 + (m - 0.5 * aspect) * 0.16);
+
+          // 作品意象微調：大海波紋或攝影暗房流光
+          float wave = sin(p.y * 7.5 + mist * 4.5 + t * 2.2) * 0.5 + 0.5;
+          float aura = mix(mist, mist * 0.7 + wave * 0.3, u_mood);
+
+          // 跟隨游標的極柔光影聚集
+          float dist = length(p - m);
+          float focusGlow = smoothstep(0.95, 0.0, dist);
+
+          // 混合紙底與明暗光影
+          vec3 lightTint = mix(vec3(-0.048), vec3(0.055), aura);
+          if (u_dark > 0.5) {
+            lightTint = mix(vec3(-0.025), vec3(0.042), aura);
+          }
+
+          vec3 col = u_base + lightTint;
+          float accentStrength = mix(0.055, 0.13, focusGlow) * smoothstep(0.32, 0.88, aura);
+          col = mix(col, u_accent, accentStrength);
+
+          // 細膩和紙／畫廊礦物纖維肌理（橫縱交織微纖維 + 銀鹽微粒）
+          float fiberH = noise(vec2(gl_FragCoord.x * 0.08, gl_FragCoord.y * 0.95));
+          float fiberV = noise(vec2(gl_FragCoord.x * 0.92, gl_FragCoord.y * 0.07));
+          float paper = (fiberH + fiberV) * 0.5 - 0.5;
+          float grain = hash(gl_FragCoord.xy + fract(u_time) * 100.0) - 0.5;
+
+          col += paper * (u_dark > 0.5 ? 0.028 : 0.042);
+          col += grain * (u_dark > 0.5 ? 0.024 : 0.028);
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `;
+
+      function compile(type, src) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        return s;
+      }
+
+      const prog = gl.createProgram();
+      gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSource));
+      gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSource));
+      gl.linkProgram(prog);
+      gl.useProgram(prog);
+
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const locPos = gl.getAttribLocation(prog, "a_pos");
+      gl.enableVertexAttribArray(locPos);
+      gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+
+      const uRes = gl.getUniformLocation(prog, "u_res");
+      const uTime = gl.getUniformLocation(prog, "u_time");
+      const uMouse = gl.getUniformLocation(prog, "u_mouse");
+      const uBase = gl.getUniformLocation(prog, "u_base");
+      const uAccent = gl.getUniformLocation(prog, "u_accent");
+      const uDark = gl.getUniformLocation(prog, "u_dark");
+      const uMood = gl.getUniformLocation(prog, "u_mood");
+
+      const state = {
+        mouse: { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5 },
+        base: [0.91, 0.886, 0.843],
+        tBase: [0.91, 0.886, 0.843],
+        accent: [0.604, 0.263, 0.212],
+        tAccent: [0.604, 0.263, 0.212],
+        dark: 0,
+        tDark: 0,
+        mood: 0,
+        tMood: 0
+      };
+
+      function hexToNormRgb(hex) {
+        const clean = hex.replace("#", "");
+        const n = parseInt(clean.length === 3 ? clean.split("").map(c => c + c).join("") : clean, 16);
+        return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+      }
+
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        dom.canvas.width = Math.floor(window.innerWidth * dpr);
+        dom.canvas.height = Math.floor(window.innerHeight * dpr);
+        gl.viewport(0, 0, dom.canvas.width, dom.canvas.height);
+        gl.uniform2f(uRes, dom.canvas.width, dom.canvas.height);
+      }
+
+      window.addEventListener("resize", resize);
+      window.addEventListener("pointermove", e => {
+        state.mouse.tx = e.clientX / Math.max(1, window.innerWidth);
+        state.mouse.ty = 1.0 - e.clientY / Math.max(1, window.innerHeight);
+      }, { passive: true });
+
+      resize();
+
+      const start = performance.now();
+      function render(now) {
+        const t = (now - start) * 0.001;
+
+        state.mouse.x += (state.mouse.tx - state.mouse.x) * 0.035;
+        state.mouse.y += (state.mouse.ty - state.mouse.y) * 0.035;
+        state.dark += (state.tDark - state.dark) * 0.05;
+        state.mood += (state.tMood - state.mood) * 0.035;
+
+        for (let i = 0; i < 3; i++) {
+          state.base[i] += (state.tBase[i] - state.base[i]) * 0.05;
+          state.accent[i] += (state.tAccent[i] - state.accent[i]) * 0.04;
+        }
+
+        gl.uniform1f(uTime, t);
+        gl.uniform2f(uMouse, state.mouse.x, state.mouse.y);
+        gl.uniform3fv(uBase, state.base);
+        gl.uniform3fv(uAccent, state.accent);
+        gl.uniform1f(uDark, state.dark);
+        gl.uniform1f(uMood, state.mood);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+        if (!document.hidden) requestAnimationFrame(render);
+      }
+
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) requestAnimationFrame(render);
+      });
+
+      requestAnimationFrame(render);
+
+      return {
+        setAccent(hex) { state.tAccent = hexToNormRgb(hex); },
+        setMood(m) { state.tMood = Number(m) || 0; },
+        setTheme(isDark) {
+          state.tDark = isDark ? 1 : 0;
+          state.tBase = isDark ? [0.067, 0.067, 0.063] : [0.91, 0.886, 0.843];
+        }
+      };
+    })();
+
+    // ---------------------------------------------------------
+    // 2. 漂浮空間絲線微動
+    // ---------------------------------------------------------
+    (function animateThread() {
+      let t = 0;
+      function step() {
+        t += 0.009;
+        const y1 = 310 + Math.sin(t) * 42;
+        const y2 = 430 + Math.cos(t * 0.8) * 38;
+        const y3 = 260 + Math.sin(t * 0.6 + 1) * 46;
+        if (dom.threadPath) {
+          dom.threadPath.setAttribute("d", `M -40 520 Q 340 ${y1.toFixed(1)} 620 ${y2.toFixed(1)} T 1260 ${y3.toFixed(1)}`);
+        }
+        if (!document.hidden) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    })();
+
+    // ---------------------------------------------------------
+    // 3. 解析文章與首字處理
+    // ---------------------------------------------------------
+    function parseContent(raw) {
+      const blocks = raw.trim().split(/\n\s*\n/).map(b => b.trim()).filter(Boolean);
+      let firstDone = false;
+      return blocks.map(b => {
+        if (b.startsWith("## ")) return { type: "chapter", text: b.slice(3).trim() };
+        if (!firstDone) {
+          firstDone = true;
+          return { type: "first", text: b };
+        }
+        return { type: "p", text: b };
+      });
+    }
+
+    function firstCharOf(article) {
+      const first = parseContent(article.content).find(b => b.type === "first");
+      return first ? Array.from(first.text)[0] : "●";
+    }
+
+    // ---------------------------------------------------------
+    // 4. 渲染流動展廳首頁
+    // ---------------------------------------------------------
+    function renderGallery() {
+      dom.installations.innerHTML = "";
+      const firstRoman = ARTICLES[0]?.roman || "I";
+      const lastRoman = ARTICLES[ARTICLES.length - 1]?.roman || firstRoman;
+      dom.topIndex.textContent = ARTICLES.length > 1 ? `${firstRoman} — ${lastRoman}` : firstRoman;
+
+      ARTICLES.forEach((article, idx) => {
+        const node = document.createElement("div");
+        node.className = "artwork-node";
+        node.style.setProperty("--node-accent", article.accentColor);
+        node.setAttribute("role", "button");
+        node.setAttribute("tabindex", "0");
+
+        const glyph = firstCharOf(article);
+
+        node.innerHTML = `
+          <span class="node-ghost" aria-hidden="true">${glyph}</span>
+          <div class="node-rail">
+            <span class="node-num">${article.roman || article.index}</span>
+            <span class="node-hair"></span>
+          </div>
+          <h2 class="node-title">${article.title}</h2>
+          <span class="node-seal" aria-hidden="true"></span>
+        `;
+
+        // 桌機磁吸與光影共振
+        node.addEventListener("pointerenter", () => {
+          dom.root.style.setProperty("--accent", article.accentColor);
+          shaderEngine.setAccent(article.accentColor);
+          shaderEngine.setMood(article.mood);
+          dom.cursor.classList.add("is-hover");
+        });
+
+        node.addEventListener("pointerleave", () => {
+          dom.cursor.classList.remove("is-hover");
+          if (hasGSAP) {
+            gsap.to(node, { x: 0, duration: 0.9, ease: "power3.out" });
+          }
+        });
+
+        node.addEventListener("pointermove", e => {
+          if (window.innerWidth < 760 || !hasGSAP) return;
+          const rect = node.getBoundingClientRect();
+          const dx = (e.clientX - (rect.left + rect.width / 2)) * 0.05;
+          gsap.to(node, { x: dx, duration: 0.7, ease: "power2.out" });
+        });
+
+        node.addEventListener("click", () => openArticle(idx));
+        node.addEventListener("keydown", e => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openArticle(idx);
+          }
+        });
+
+        dom.installations.appendChild(node);
+      });
+    }
+
+    // ---------------------------------------------------------
+    // 5. 切換閱讀室 / 返回展廳
+    // ---------------------------------------------------------
+    function openArticle(index, pushHash = true) {
+      const article = ARTICLES[index];
+      if (!article) return;
+
+      currentIndex = index;
+      if (pushHash && location.hash !== `#${article.id}`) {
+        history.pushState(null, "", `#${article.id}`);
+      }
+
+      dom.root.style.setProperty("--accent", article.accentColor);
+      shaderEngine.setAccent(article.accentColor);
+      shaderEngine.setMood(article.mood);
+
+      dom.topIndex.textContent = `${article.index} / ${String(ARTICLES.length).padStart(2, "0")}`;
+      dom.backBtn.classList.remove("is-hidden");
+      dom.progress.classList.add("is-visible");
+      dom.cursor.classList.remove("is-hover");
+      dom.cursor.classList.add("is-reading");
+
+      dom.essayNum.textContent = article.roman || article.index;
+      dom.essayTitle.textContent = article.title;
+      dom.essayBody.innerHTML = "";
+
+      parseContent(article.content).forEach(item => {
+        if (item.type === "chapter") {
+          const h2 = document.createElement("h2");
+          h2.className = "essay-chapter reveal-el";
+          h2.textContent = item.text;
+          dom.essayBody.appendChild(h2);
+        } else if (item.type === "first") {
+          const chars = Array.from(item.text);
+          const lead = chars[0] || "";
+          const tail = chars.slice(1).join("");
+          const p = document.createElement("p");
+
+          if (chars.length <= 14) {
+            p.className = "dropcap-monument reveal-el";
+            p.innerHTML = `<span class="essay-dropcap">${lead}</span><span class="dropcap-tail">${tail}</span>`;
+          } else {
+            p.className = "dropcap-float reveal-el";
+            p.innerHTML = `<span class="essay-dropcap">${lead}</span>${tail}`;
+          }
+          dom.essayBody.appendChild(p);
+        } else {
+          const p = document.createElement("p");
+          p.className = "reveal-el";
+          p.textContent = item.text;
+          dom.essayBody.appendChild(p);
+        }
+      });
+
+      renderFooter(index);
+
+      const enter = () => {
+        dom.gallerySpace.classList.add("is-hidden");
+        dom.readingRoom.classList.add("is-active");
+        window.scrollTo({ top: 0, behavior: "instant" });
+        updateProgress();
+        animateReading();
+      };
+
+      if (hasGSAP) {
+        gsap.to(dom.gallerySpace, {
+          opacity: 0,
+          filter: "blur(6px)",
+          duration: 0.45,
+          ease: "power2.in",
+          onComplete: enter
+        });
+      } else {
+        enter();
+      }
+    }
+
+    function renderFooter(idx) {
+      dom.essayFooter.innerHTML = "";
+      if (idx > 0) {
+        const prev = document.createElement("button");
+        prev.className = "essay-nav prev";
+        prev.innerHTML = `<span class="arrow">←</span><span>${ARTICLES[idx - 1].title}</span>`;
+        prev.addEventListener("click", () => openArticle(idx - 1));
+        dom.essayFooter.appendChild(prev);
+      } else {
+        const home = document.createElement("button");
+        home.className = "essay-nav prev";
+        home.innerHTML = `<span class="arrow">←</span><span></span>`;
+        home.addEventListener("click", () => backToGallery());
+        dom.essayFooter.appendChild(home);
+      }
+
+      if (idx < ARTICLES.length - 1) {
+        const next = document.createElement("button");
+        next.className = "essay-nav next";
+        next.innerHTML = `<span>${ARTICLES[idx + 1].title}</span><span class="arrow">→</span>`;
+        next.addEventListener("click", () => openArticle(idx + 1));
+        dom.essayFooter.appendChild(next);
+      }
+    }
+
+    function backToGallery(pushHash = true) {
+      if (currentIndex === null) return;
+      currentIndex = null;
+
+      if (pushHash && location.hash) {
+        history.pushState(null, "", location.pathname + location.search);
+      }
+
+      const firstRoman = ARTICLES[0]?.roman || "I";
+      const lastRoman = ARTICLES[ARTICLES.length - 1]?.roman || firstRoman;
+      dom.topIndex.textContent = ARTICLES.length > 1 ? `${firstRoman} — ${lastRoman}` : firstRoman;
+      dom.backBtn.classList.add("is-hidden");
+      dom.progress.classList.remove("is-visible");
+      dom.cursor.classList.remove("is-reading");
+
+      const enter = () => {
+        if (hasGSAP && typeof ScrollTrigger !== "undefined") {
+          ScrollTrigger.getAll().forEach(s => s.kill());
+        }
+        dom.readingRoom.classList.remove("is-active");
+        dom.readingRoom.style.opacity = 0;
+        dom.gallerySpace.classList.remove("is-hidden");
+        window.scrollTo({ top: 0, behavior: "instant" });
+        animateGallery();
+      };
+
+      if (hasGSAP) {
+        gsap.to(dom.readingRoom, {
+          opacity: 0,
+          filter: "blur(5px)",
+          duration: 0.4,
+          ease: "power2.in",
+          onComplete: enter
+        });
+      } else {
+        enter();
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 6. GSAP 顯影動態
+    // ---------------------------------------------------------
+    function animateGallery() {
+      if (!hasGSAP) {
+        dom.gallerySpace.style.opacity = 1;
+        return;
+      }
+      gsap.fromTo(
+        dom.gallerySpace,
+        { opacity: 0, filter: "blur(6px)" },
+        { opacity: 1, filter: "blur(0px)", duration: 1.0, ease: "power3.out" }
+      );
+      gsap.fromTo(
+        ".artwork-node",
+        { opacity: 0, y: 28 },
+        { opacity: 1, y: 0, duration: 1.05, stagger: 0.18, ease: "power3.out", clearProps: "y" }
+      );
+    }
+
+    function animateReading() {
+      if (!hasGSAP) {
+        dom.readingRoom.style.opacity = 1;
+        return;
+      }
+
+      gsap.fromTo(
+        dom.readingRoom,
+        { opacity: 0, filter: "blur(5px)" },
+        { opacity: 1, filter: "blur(0px)", duration: 0.85, ease: "power2.out" }
+      );
+
+      gsap.fromTo(
+        ".essay-dropcap",
+        { opacity: 0, scale: 0.9, filter: "blur(8px)" },
+        { opacity: 0.94, scale: 1, filter: "blur(0px)", duration: 1.25, delay: 0.1, ease: "power3.out" }
+      );
+
+      document.querySelectorAll(".reveal-el").forEach((el, i) => {
+        if (i < 2) {
+          gsap.fromTo(
+            el,
+            { opacity: 0, y: 16, filter: "blur(3px)" },
+            { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.9, delay: 0.1 * i, ease: "power2.out" }
+          );
+        } else if (typeof ScrollTrigger !== "undefined") {
+          gsap.fromTo(
+            el,
+            { opacity: 0.12, y: 18, filter: "blur(3px)" },
+            {
+              opacity: 1,
+              y: 0,
+              filter: "blur(0px)",
+              duration: 0.9,
+              ease: "power2.out",
+              scrollTrigger: { trigger: el, start: "top 91%", once: true }
+            }
+          );
+        }
+      });
+    }
+
+    // ---------------------------------------------------------
+    // 7. 游標、捲動進度、晝夜切換與路由
+    // ---------------------------------------------------------
+    (function initCursor() {
+      if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+      let cx = -100, cy = -100, tx = -100, ty = -100;
+      window.addEventListener("mousemove", e => {
+        tx = e.clientX;
+        ty = e.clientY;
+        dom.cursor.style.opacity = "1";
+      }, { passive: true });
+      document.addEventListener("mouseleave", () => { dom.cursor.style.opacity = "0"; });
+      (function loop() {
+        cx += (tx - cx) * 0.18;
+        cy += (ty - cy) * 0.18;
+        dom.cursor.style.transform = `translate3d(${cx}px, ${cy}px, 0) translate(-50%, -50%)`;
+        requestAnimationFrame(loop);
+      })();
+    })();
+
+    function updateProgress() {
+      if (currentIndex === null) return;
+      const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const ratio = Math.min(1, Math.max(0, window.scrollY / max));
+      dom.progress.style.transform = `scaleX(${ratio})`;
+    }
+
+    window.addEventListener("scroll", updateProgress, { passive: true });
+    dom.homeBtn.addEventListener("click", () => backToGallery());
+    dom.backBtn.addEventListener("click", () => backToGallery());
+
+    function applyTheme(theme) {
+      dom.root.setAttribute("data-theme", theme);
+      shaderEngine.setTheme(theme === "dark");
+    }
+
+    dom.themeBtn.addEventListener("click", () => {
+      const next = dom.root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      applyTheme(next);
+      localStorage.setItem("museum-theme", next);
+    });
+
+    window.addEventListener("hashchange", () => {
+      const hash = location.hash.replace("#", "");
+      if (!hash) {
+        if (currentIndex !== null) backToGallery(false);
+        return;
+      }
+      const idx = ARTICLES.findIndex(a => a.id === hash);
+      if (idx !== -1 && idx !== currentIndex) openArticle(idx, false);
+    });
+
+    (function init() {
+      const saved = localStorage.getItem("museum-theme");
+      if (saved === "dark" || saved === "light") applyTheme(saved);
+
+      renderGallery();
+      shaderEngine.setAccent(ARTICLES[0].accentColor);
+
+      const initialHash = location.hash.replace("#", "");
+      const idx = ARTICLES.findIndex(a => a.id === initialHash);
+      if (idx !== -1) openArticle(idx, false);
+      else animateGallery();
+    })();
+  </script>
+</body>
+</html>
