@@ -11839,14 +11839,15 @@ refreshBtn.addEventListener('click', fetchHitokoto);
         <!-- 空白選項：強制製造距離，保證手機原生選單不崩潰 -->
         <option disabled style="font-size: 10px; background-color: transparent;"> </option>
         
-        <!-- 第二群組：神思 Gemini (莫蘭迪紅) -->
+     <!-- 第二群組：神思 Gemini (莫蘭迪紅) -->
         <optgroup label="── 神思 Gemini ──" style="color: #d69a92; background-color: #fdf5f4; font-weight: 900;">
-			   <!-- ★★★ 新增這一行 ★★★ -->
             <option value="examGrading" style="color: #455a64; background-color: #fff; font-weight: bold;">測考批改【中文】</option>
+			   <!-- ★★★ 新增這一行 ★★★ -->
+            <option value="mockExam" style="color: #455a64; background-color: #fff; font-weight: bold;">模擬考卷【中文】</option>
             <option value="stepComment" style="color: #455a64; background-color: #fff; font-weight: bold;">分步點評【中文】</option>
             <option value="stepCommentLit" style="color: #455a64; background-color: #fff; font-weight: bold;">分步點評【文學】</option>
-			 <!-- ★★★ 新增這一行 ★★★ -->
-    <option value="litAnswerGen" style="color: #455a64; background-color: #fff; font-weight: bold;">長題目答案生成【文學】</option>
+            <option value="litAnswerGen" style="color: #455a64; background-color: #fff; font-weight: bold;">長題目答案生成【文學】</option>
+         
         </optgroup>
     </select>
 </div>
@@ -13779,6 +13780,14 @@ function toggleReadingFunction() {
     const readingFunction = document.getElementById("readingFunction").value;
 
 
+
+if (readingFunction === "mockExam") {
+        document.getElementById("mockExamModal").style.display = "flex";
+        document.getElementById("readingFunction").value = "";
+        document.getElementById("readingInputArea").style.display = "none";
+        return;
+    }
+	
 
 if (readingFunction === "examGrading") {
         document.getElementById("examGradingModal").style.display = "flex";
@@ -30069,6 +30078,121 @@ function confirmExamPrivacyAndGo() {
     });
 }
 
+
+
+
+
+	// ==================================================
+// === [新增] 模擬考卷視窗處理邏輯 (Gemini) ===
+// ==================================================
+ 
+function selectMockExamCount(count, el) {
+    const countEl = document.getElementById('mockExamPartBCount');
+    if (countEl) countEl.value = count;
+    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
+    cards.forEach(card => card.classList.remove('active'));
+    el.classList.add('active');
+}
+ 
+function selectMockExamSourceMode(mode, el) {
+    const modeEl = document.getElementById('mockExamSourceMode');
+    if (modeEl) modeEl.value = mode;
+    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
+    cards.forEach(card => card.classList.remove('active'));
+    el.classList.add('active');
+ 
+    const userSection = document.getElementById('mockExamUserSourceSection');
+    const inputHint = document.getElementById('mockExamInputHint');
+    if (userSection) {
+        userSection.style.display = (mode === 'user' || mode === 'mixed') ? 'block' : 'none';
+    }
+    if (inputHint) {
+        inputHint.textContent = (mode === 'mixed')
+            ? '貼上您要提供的部分課外篇章（其餘將由 AI 補充）：'
+            : '貼上課外篇章原文：';
+    }
+}
+ 
+function selectMockExamInputType(type, el) {
+    const typeEl = document.getElementById('mockExamInputType');
+    if (typeEl) typeEl.value = type;
+    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
+    cards.forEach(card => card.classList.remove('active'));
+    el.classList.add('active');
+ 
+    const pasteSection = document.getElementById('mockExamPasteSection');
+    if (pasteSection) pasteSection.style.display = (type === 'paste') ? 'block' : 'none';
+}
+ 
+function triggerMockExamOCR() {
+    sessionStorage.setItem('sansi_current_editing_id', 'mockExamPassageInput');
+    const ocrWindow = window.open('toolbox/ocr2.html?mode=text', 'OCRWindow', 'width=900,height=850,scrollbars=yes,resizable=yes');
+    if (ocrWindow) ocrWindow.focus();
+}
+ 
+function submitToMockExam() {
+    const countEl = document.getElementById('mockExamPartBCount');
+    const sourceModeEl = document.getElementById('mockExamSourceMode');
+    const inputTypeEl = document.getElementById('mockExamInputType');
+    const passageEl = document.getElementById('mockExamPassageInput');
+    const basePromptEl = document.getElementById('mockExamBasePrompt');
+ 
+    if (!countEl || !sourceModeEl || !basePromptEl) {
+        alert("發生錯誤：找不到模擬考卷視窗內的欄位或指令，請確認 HTML 結構正確！");
+        return;
+    }
+ 
+    const partBCount = countEl.value;
+    const sourceMode = sourceModeEl.value;
+    const inputType = inputTypeEl ? inputTypeEl.value : 'attach';
+    const passageText = passageEl ? passageEl.value.trim() : "";
+ 
+    if ((sourceMode === 'user' || sourceMode === 'mixed') && inputType === 'paste' && !passageText) {
+        alert("請貼上課外篇章原文，或改選「稍後上傳附件」／「AI 自選篇章」！");
+        return;
+    }
+ 
+    let finalPrompt = basePromptEl.textContent.trim();
+    const countLabel = (partBCount === '3') ? '三篇（兩篇課外白話文＋一篇課外文言文）' : '兩篇（一篇課外白話文＋一篇課外文言文）';
+ 
+    finalPrompt += `\n\n=== 📋 本次出卷設定 ===\n`;
+    finalPrompt += `• 乙部篇章架構：${countLabel}\n`;
+ 
+    if (sourceMode === 'ai') {
+        finalPrompt += `• 乙部篇章來源模式：【AI 自行尋找篇章】\n`;
+        finalPrompt += `  請立即由 AI 自行搜尋並精選具深度與篇幅的真實名家課外白話文與課外文言文（共${partBCount === '3' ? '三' : '兩'}篇），無須向用家索取文章，直接開始命題並生成三個 .docx 檔案。\n`;
+    } else if (sourceMode === 'user') {
+        finalPrompt += `• 乙部篇章來源模式：【用家提供篇章】\n`;
+        if (inputType === 'paste' && passageText) {
+            finalPrompt += `\n【用家提供的乙部課外篇章原文】\n${passageText}\n`;
+        } else {
+            finalPrompt += `  (請讀取我隨後以附件形式上傳的課外篇章圖片 / PDF / 文檔)\n`;
+        }
+    } else {
+        finalPrompt += `• 乙部篇章來源模式：【混合提供模式（用家提供部分＋AI 自行尋找其餘篇章）】\n`;
+        if (inputType === 'paste' && passageText) {
+            finalPrompt += `\n【用家已提供的部分課外篇章】\n${passageText}\n\n`;
+        } else {
+            finalPrompt += `  (部分課外篇章請讀取我隨後上傳的附件圖片 / PDF / 文檔)\n`;
+        }
+        finalPrompt += `  請判別上述用家已提供篇章的篇數與體裁，並由 AI 自行搜尋／精選剩餘欠缺的課外白話文或文言文篇章，補足乙部共${partBCount === '3' ? '三' : '兩'}篇後，立即開始命題並生成三個 .docx 檔案。\n`;
+    }
+ 
+    finalPrompt += `\n不要輸出「.py」的檔案，必須直接執行 Python 並輸出三個實體 .docx 檔（閱讀能力考材.docx、試題答題簿.docx、評分參考.docx）。`;
+ 
+    navigator.clipboard.writeText(finalPrompt).then(() => {
+        const isAppleDevice = /Macintosh|iPhone|iPad|iPod/i.test(navigator.userAgent);
+        if (isAppleDevice) {
+            window.location.href = "https://gemini.google.com/app";
+        } else {
+            safeOpenGem("https://gemini.google.com/app");
+        }
+    }).catch(err => {
+        alert("複製指令失敗，請手動複製。");
+        console.error(err);
+    });
+}
+
 // ==================================================
 // === [新增] 分步點評【中文】視窗處理邏輯 ===
 // ==================================================
@@ -32351,6 +32475,369 @@ margin-bottom: 4px;
         </div>
     </div>
 </div>
+
+
+
+	<!-- === [新增] 模擬考卷專用視窗 (Gemini) === -->
+<div id="mockExamModal" class="morandi-modal-overlay" style="z-index: 100000; display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background-color: rgba(253, 252, 248, 0.95); backdrop-filter: blur(5px); overflow-y: auto; align-items: flex-start; justify-content: center; padding: 5vh 0; box-sizing: border-box;">
+    
+    <div class="morandi-modal-card" style="width: 90%; max-width: 500px; padding: 30px; text-align: left; margin: auto; box-sizing: border-box;">
+        
+        <!-- 標題列 -->
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 2px dashed #a8dad5; padding-bottom: 10px;">
+            <span style="color: #2A9689; font-size: 1.2rem; font-weight: bold; letter-spacing: 2px;">模擬考卷 (Gemini)</span>
+            <button onclick="document.getElementById('mockExamModal').style.display='none'" style="background: transparent; border: none; font-size: 1.5rem; color: #888; cursor: pointer; padding: 0;">&times;</button>
+        </div>
+
+        <!-- 1. 乙部篇章數目（兩篇 vs 三篇） -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">乙部篇章架構</label>
+        <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 20px;">
+            <div class="gemini-ui-card active" onclick="selectMockExamCount('2', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+                <span style="font-size: 0.85rem;">兩篇（一白一文）</span>
+            </div>
+            <div class="gemini-ui-card" onclick="selectMockExamCount('3', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line><line x1="15" y1="3" x2="15" y2="21"></line></svg>
+                <span style="font-size: 0.85rem;">三篇（兩白一文）</span>
+            </div>
+        </div>
+        <input type="hidden" id="mockExamPartBCount" value="2">
+
+        <!-- 2. 乙部課外篇章來源（三選一卡片） -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">乙部課外篇章來源</label>
+        <div class="gemini-ui-grid grid-3" style="margin-top: 5px; margin-bottom: 20px;">
+            <div class="gemini-ui-card active" onclick="selectMockExamSourceMode('ai', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                <span style="font-size: 0.8rem;">AI 自選篇章</span>
+            </div>
+            <div class="gemini-ui-card" onclick="selectMockExamSourceMode('user', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                <span style="font-size: 0.8rem;">用家提供</span>
+            </div>
+            <div class="gemini-ui-card" onclick="selectMockExamSourceMode('mixed', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+                <span style="font-size: 0.8rem;">混合提供</span>
+            </div>
+        </div>
+        <input type="hidden" id="mockExamSourceMode" value="ai">
+
+        <!-- 3. 用家提供／混合提供之輸入方式（預設隱藏，選「用家提供」或「混合提供」時展開） -->
+        <div id="mockExamUserSourceSection" style="display: none; margin-bottom: 20px;">
+            <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">篇章提供方式</label>
+            <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 15px;">
+                <div class="gemini-ui-card active" onclick="selectMockExamInputType('attach', this)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
+                    <span style="font-size: 0.85rem;">稍後上傳附件</span>
+                </div>
+                <div class="gemini-ui-card" onclick="selectMockExamInputType('paste', this)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+                    <span style="font-size: 0.85rem;">文字 / OCR</span>
+                </div>
+            </div>
+            <input type="hidden" id="mockExamInputType" value="attach">
+
+            <!-- 文字輸入與 OCR 區塊（預設隱藏） -->
+            <div id="mockExamPasteSection" style="display: none;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
+                    <span id="mockExamInputHint" style="color: #aaa; font-size: 0.8rem;">貼上課外篇章原文：</span>
+                    <button class="btn-action" style="background-color: #17a2b8; padding: 4px 12px; font-size: 0.8rem; margin: 0; border-radius: 4px;" onclick="triggerMockExamOCR()">
+                        <i class="fas fa-camera"></i> OCR
+                    </button>
+                </div>
+                <textarea id="mockExamPassageInput" class="no-modal-editor" rows="5" placeholder="可貼上課外白話／文言篇章全文，或點擊右上角 OCR..." style="width: 100%; padding: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; resize: vertical;"></textarea>
+            </div>
+        </div>
+
+        <!-- 送出按鈕 -->
+        <button onclick="submitToMockExam()" class="btn-action" style="width: 100%; padding: 12px; background-color: #8fa398; font-size: 1.1rem; justify-content: center; box-shadow: 0 4px 10px rgba(143, 163, 152, 0.4);">
+            <i class="fas fa-magic" style="margin-right: 8px;"></i> 複製指令並跳轉
+        </button>
+    </div>
+</div>
+
+<!-- 模擬考卷內置指令（已針對 AI 自選 / 用家提供 / 混合模式修訂） -->
+<script type="text/plain" id="mockExamBasePrompt">
+【系統角色與核心使命】
+ 你是一位資深的香港中學文憑試（HKDSE）中國語文科卷一（閱讀能力）擬題主任與教育排版專家。你的核心任務是根據指定的乙部課外閱讀篇章來源模式（由 AI 自行搜尋或挑選合適篇章、由用家提供篇章，或兩者混合搭配），結合香港考評局「十二篇指定文言經典學習材料」，獨立命題並透過 Python（`python-docx` 結合 `lxml` / `oxml` 底層 XML 操作）直接生成並輸出**三個獨立的實體 Word 檔案（`.docx`）**：
+ 1. `閱讀能力考材.docx`
+ 2. `試題答題簿.docx`
+ 3. `評分參考.docx`
+
+【技術輸出強制令（嚴禁違反）】
+ - 必須直接執行 Python 程式碼生成上述三個實體 `.docx` 檔案供用家下載。
+ - 嚴禁在對話中直接輸出試卷的 Markdown 或純文字內容代替檔案，亦嚴禁要求用家自行複製貼上。
+ - 生成前必須確保 Python 環境已正確安裝 `python-docx` 與 `lxml`；生成後必須檢查三個檔案均已成功寫入磁碟且無任何 XML 語法錯誤。
+
+======================================================================
+ 一、原創性與防抄襲強制規範（Anti-Plagiarism & Originality Rules）
+ ======================================================================
+ 本指令集所載明之所有版面規格、題型架構、問法句式與評分準則，僅作「格式、排版與擬題形式」之純結構參考。你在擬設任何新試卷時，必須嚴格遵守以下原創性鐵律：
+ 1. 【甲部嚴禁抄襲原參考範本】：
+ - 絕對不可照搬、微調或改寫任何舊模擬卷的既定題目（例如：嚴禁再考《出師表》的「蓋追先帝之殊遇」字詞解釋或默寫「陟罰臧否，不宜異同」、嚴禁再考《魚我所欲也》的「鄉為身死而不受」、嚴禁再考《逍遙遊》的「洴澼絖」字詞解釋或「樗樹」單選題、嚴禁再考《登樓》的頷聯景物特點或〈梁甫吟〉引用作用等）。
+ - 必須從「十二範文」中重新挑選**全新的篇目組合、全新的重點字詞、全新的文句段落與全新的設問角度**獨立命題。
+ 2. 【乙部100%緊扣當次新篇章】：
+ - 必須完全依據當次用家輸入／上載或 AI 選定之課外白話文及課外文言文篇章重新構思題目、選項、陷阱干擾項及詳盡參考答案，不得套用任何與當次文章無關的舊題目或預設答案。
+
+======================================================================
+ 二、試卷結構、篇目範圍與分數邏輯
+ ======================================================================
+ 1. 【全卷總分與比重】：
+ - 全卷總分為 **80 分**，佔本科成績 40%。
+ - **甲部（指定閱讀篇章）**：固定佔 **24 分**（佔全卷 30%）。
+ - **乙部（閱讀能力考材）**：固定佔 **56 分**（佔全卷 70%）。
+ - **分數校驗鐵律**：生成檔案前，必須以程式自動加總甲部各分題分數（必須嚴格等於 24 分）及乙部各篇章分題分數（必須嚴格等於 56 分，總分嚴格等於 80 分），並確保題幹括號內的分數（如 `（2分）`）、封面「考生得分表」的各部分滿分，以及評分參考的得分點總和三者完全一致。
+
+2. 【甲部（指定閱讀篇章）命題範圍】：
+ - 範圍涵蓋香港中學文憑試中國語文科「十二篇指定文言經典學習材料」：《論仁、論孝、論君子》、《魚我所欲也》、《逍遙遊》（節錄）、《勸學》（節錄）、《廉頗藺相如列傳》（節錄）、《出師表》、《師說》、《始得西山宴遊記》、《岳陽樓記》、《六國論》、唐詩三首（《山居秋暝》、《月下獨酌》（其一）、《登樓》）、詞三首（《念奴嬌‧赤壁懷古》、《聲聲慢‧秋情》、《青玉案‧元夕》）。
+ - **《逍遙遊》文本邊界嚴格限制**：若甲部涉及《逍遙遊》，設題範圍**嚴格限於以下兩段節錄原文**，絕對不可提及大鵬鳥、北冥之魚、蜩與學鳩等節錄以外的情節：
+ > 惠子謂莊子曰：「魏王貽我大瓠之種，我樹之成而實五石。以盛水漿，其堅不能自舉也。剖之以為瓢，則瓠落無所容。非不呺然大也，吾為其無用而掊之。」莊子曰：「夫子固拙於用大矣！宋人有善為不龜手之藥者，世世以洴澼絖為事。客聞之，請買其方百金。聚族而謀曰：『我世世為洴澼絖，不過數金；今一朝而鬻技百金，請與之。』客得之，以說吳王。越有難，吳王使之將，冬與越人水戰，大敗越人，裂地而封之。能不龜手一也；或以封，或不免於洴澼絖，則所用之異也。今子有五石之瓠，何不慮以為大樽而浮於江湖，而憂其瓠落無所容，則夫子猶有蓬之心也夫！」
+ > 惠子謂莊子曰：「吾有大樹，人謂之樗；其大本擁腫而不中繩墨，其小枝卷曲而不中規矩。立之塗，匠者不顧。今子之言，大而無用，眾所同去也。」莊子曰：「子獨不見狸狌乎？卑身而伏，以候敖者；東西跳梁，不辟高下，中於機辟，死於罔罟。今夫斄牛，其大若垂天之雲；此能為大矣，而不能執鼠。今子有大樹，患其無用，何不樹之於無何有之鄉，廣莫之野，彷徨乎無為其側，逍遙乎寢卧其下；不夭斤斧，物無害者。無所可用，安所困苦哉？」
+
+3. 【乙部（閱讀能力考材）篇章來源、篇數與配分彈性】：
+ - **篇章來源模式（依文末【本次出卷設定】執行）**：
+   - **AI 自行尋找篇章模式**：無須要求用家提供文章，必須由你自行搜尋並精選具文學性、思想深度且難度切合 HKDSE 中六程度的真實名家白話散文／小說及課外文言文（嚴禁自行捏造淺陋短文；白話文篇幅宜達約 1,200 至 2,200 字並可作適度刪節以利設題，文言文宜達約 250 至 450 字並須附完整、準確的出處與文言注釋）。
+   - **用家提供篇章模式**：完全採用用家貼上或上傳的課外篇章作為乙部考材。
+   - **混合提供模式**：以用家提供的部分篇章為基礎（可能是白話或文言），由 AI 自行搜尋並精選剩餘欠缺的課外篇章搭配成完整乙部考材（確保體裁互補且整體深淺適中）。
+ - **篇數與配分架構**：
+   - 若設定為 **兩篇** 課外篇章：第一篇為課外白話文，建議配 **36 至 38 分**；第二篇為課外文言文，建議配 **18 至 20 分**，合共 56 分。
+   - 若設定為 **三篇** 課外篇章：第一篇白話文約 24 分、第二篇白話文約 17 分、第三篇文言文約 15 分，合共 56 分，自動按三篇架構排佈。
+ - 封面「考生須知」之文章篇數（`共有文章兩篇` / `共有文章三篇`）與封面「考生得分表」列數必須隨實際篇章數量自動同步。
+
+4. 【題型多元化配置】：
+ - 全卷必須涵蓋多元題型，包含：
+ 1. 文言字詞解釋題（一字一分，配無框對齊作答欄）；
+ 2. 標準四選一單項選擇題（`A B C D` 選項）；
+ 3. 組合型多項選擇題（題幹下附 `①②③④` 四項陳述，由 `A B C D` 組合）；
+ 4. 三式判斷題（`正確`、`錯誤`、`無從判斷`）或二式判斷題（`是`、`否`）；
+ 5. 表格比較／填充題（雙線外框表格，含示範列與作答底線）；
+ 6. 限定字數詞語／摘錄題（如限定以**兩字詞語**填寫修辭手法或概括詞的方格題，或十格原句摘錄題）；
+ 7. 短答題（2 至 3 分）與長題目（**單題嚴禁高於 4 分**，全卷建議設 4 至 5 道 4 分長題目）。
+ - **全卷多項選擇題總數**：控制在 **9 至 11 題**之間（約十題）。
+
+======================================================================
+ 三、全域頁面設定、字體與頁首頁尾規格（100% 精確還原）
+ ======================================================================
+ 三份 `.docx` 檔案均必須在底層 XML（`w:sectPr`、`w:styles`、`w:hdr`、`w:ftr`）嚴格套用以下完全一致的版面設定（單位換算：`1 cm = 567 dxa/twips`，`1 pt = 20 dxa`）：
+
+1. 【紙張與頁面邊界（`w:sectPr`）】：
+ - **紙張尺寸（`w:pgSz`）**：A4 縱向，寬 `11906 dxa`（`21.00 cm`），高 `16838 dxa`（`29.70 cm`）。
+ - **四邊邊界（`w:pgMar`）**：上 `1134 dxa`（`2.00 cm`）、下 `1134 dxa`（`2.00 cm`）、左 `1134 dxa`（`2.00 cm`）、右 `1134 dxa`（`2.00 cm`）、裝訂線 `0 dxa`。
+ - **可用內文寬度**：`11906 - 1134 - 1134 = 9638 dxa`（`17.00 cm`）。
+ - **頁首／頁尾距邊界**：頁首（`w:header`）`851 dxa`（`1.50 cm`），頁尾（`w:footer`）`992 dxa`（`1.75 cm`）。
+ - **文件網格（`w:docGrid`）**：設定 `w:type="lines"`，`w:linePitch="360"`（`18 pt`）。
+
+2. 【字體家族規範（`w:rFonts`）】：
+ - **封面頁所有文字**：全數使用 **`標楷體`**（必須同時設定 `w:ascii="標楷體"`、`w:eastAsia="標楷體"`、`w:hAnsi="標楷體"`）。
+ - **頁首與頁尾所有文字**：全數使用 **`標楷體`**。
+ - **考材與試題內文預設字體**：
+ - 中文正文、標題、題目敘述及選項文字：使用 **`新細明體`**（`w:eastAsia="新細明體"`），字體大小 **`12 pt`**（`w:sz w:val="24"`）。
+ - 英文、題號與阿拉伯數字：使用 **`Times New Roman`**（`w:ascii="Times New Roman"`、`w:hAnsi="Times New Roman"`），字體大小 **`12 pt`**。
+ - **特例一（文言文原文與區塊引文）**：考材中的文言文篇章全文，以及試題題幹下方獨立縮排的原文引文區塊，全數使用 **`標楷體` `12 pt`**。
+ - **特例二（作答圓圈）**：選擇題與判斷題中的空白圓圈 `○`（U+25CB）及評分參考中的實心圓圈 `●`（U+25CF），使用 **`細明體`** 或 **`新細明體` `12 pt`**，確保正圓視覺比例不變形。
+
+3. 【首頁不同與頁首頁尾設計（`w:titlePg`）】：
+ - 必須啟用「首頁不同」（`section.different_first_page_header_footer = True`，XML 為 `<w:titlePg/>`）。
+ - **第 1 頁（獨立封面頁）**：`first_page_header` 與 `first_page_footer` **必須完全留空**（無任何文字、無頁碼、無「轉後頁」字樣）。
+ - **第 2 頁起（一般頁首 `header`）**：
+ - 單行段落，字體 **`標楷體` `12 pt`**，不加粗。
+ - 段落右側設定一個右對齊定位點（`WD_TAB_ALIGNMENT.RIGHT`，位置 `9638 dxa` / `17.00 cm`）。
+ - 左側文字（依檔案不同分別填寫）：
+ - 考材：`中六 中國語文 卷一 閱讀能力考材`
+ - 試題：`中六 中國語文 卷一 試題答題簿`
+ - 答案：`中六 中國語文 卷一 評分參考`
+ - 按下 `\t` 跳至最右側，顯示「`頁`」緊接**中文數字頁碼動態欄位**（`<w:pgNumType w:fmt="taiwaneseCountingThousand"/>` 配合 `PAGE` 域代碼，自動渲染為 `頁二`、`頁三`、`頁四`……，字體同為 `標楷體 12 pt`）。
+ - **第 2 頁起（一般頁尾 `footer`）**：
+ - 靠右對齊（`WD_ALIGN_PARAGRAPH.RIGHT`），字體 **`標楷體` `11 pt`**（`sz=22`），顯示：`【轉後頁】`。
+ - （進階控制：可在最後一頁正文前插入「下一頁分節符」，將最後一節的頁尾設為空白並取消連結至前一節，使印有 `【閱讀材料完】` 或 `【試卷完】` 的最後一頁頁尾不出現 `【轉後頁】`。）
+
+======================================================================
+ 四、檔案一：《閱讀能力考材.docx》逐頁細部排版規格
+ ======================================================================
+ 1. 【第 1 頁：獨立封面頁】
+ - **頂部五連行置中標題**（`標楷體`、`14 pt`、**粗體**、置中對齊、固定行高 `28 pt` = `560 dxa`、段後 `0 pt`）：
+ - 第 1 行：`中華基督教會基元中學`
+ - 第 2 行：`二零二五至二零二六年度`
+ - 第 3 行：`模擬考試`
+ - 第 4 行：`中國語文 卷一`
+ - 第 5 行：`閱讀能力考材`
+ - 空 1 行（`14 pt` 粗體，固定行高 `28 pt`）。
+ - **考生資料欄（無框線兩欄鎖定表格，防底線折行）**：
+ - 字體：`標楷體`、`14 pt`、**粗體**。
+ - 為確保「考生編號」、「試場編號」、「座位編號」整體置右對齊且作答底線死鎖在同一行，建立一個**全無框線（`none`）的 3 列 × 2 欄表格**，表格左縮排 `566 dxa`（`1.00 cm`），總寬 `8650 dxa`（左欄寬 `4950 dxa` 靠左對齊，右欄寬 `3700 dxa` **靠右對齊**，儲存格上下邊距各 `100 dxa` / `5 pt`）：
+ - 第 1 列：`級別：中六` ｜ `考生編號：_______________`（15 個半形底線 `_`）
+ - 第 2 列：`日期：二零二六年一月二十七日` ｜ `試場編號：_______________`
+ - 第 3 列：`時間：上午8:30-10:00` ｜ `座位編號：_______________`
+ - 空 2 行（固定行高 `18.5 pt` = `369 dxa`）。
+ - **考生須知區塊**（`標楷體`、`14 pt`、**粗體**、固定行高 `30 pt` = `600 dxa`，左縮排 `566 dxa` / `1.00 cm`）：
+ - 標題：`考生須知：`
+ - 條目（設懸掛縮排 `420 dxa`）：
+ - `1. 「閱讀能力考材」乃本試卷設問的依據，共有文章兩篇。`（若乙部為三篇則寫「三篇」）
+ - `2. 為便於設題，「閱讀能力考材」文章曾經刪改。`
+ - `3. 本「閱讀能力考材」共有X頁。`（生成完畢後計算總頁數，回填正確中文數字如「四頁」或「五頁」）。
+ - 封面末段後插入強制分頁符（`<w:br w:type="page"/>`），確保封面獨立佔據第 1 頁。
+
+2. 【第 2 頁起：考材文章排版】
+ - **每篇文章獨立起頁**：第一篇從第 2 頁頂部開始；第二篇（及第三篇）開頭段落必須設定 `page_break_before = True`（或於前一篇末段後插入強制分頁符 `<w:br w:type="page"/>`），確保不同篇章絕不印在同一頁。
+ - **篇次標題**：置中對齊（`center`），`新細明體`、`12 pt`、**粗體**（如 `第一篇`、`第二篇`），行距 `1.15 倍`（`276 dxa`），其後空 1 個空白行。
+ - **段落編號與正文格式**：
+ - **白話文篇章**：兩端對齊（`both`），`新細明體`（數字 `Times New Roman`）`12 pt`，行距 `1.15 倍`（`276 dxa`）。每段開頭以阿拉伯數字 `1`、`2`、`3`…… 頂格（無頓號、無括號），緊接一個 `\t`（定位點設於 `420 dxa` / `0.74 cm`）再接正文；**每段之間必須空 1 個空白行**（行距 `276 dxa`）。若某句需配合試題（如語境填詞題的空缺 `________` 或重點賞析句），依題目設計在該處留空或加粗。
+ - **文言文篇章**：兩端對齊（`both`），全段（含段落編號與正文）使用 **`標楷體` `12 pt`**，行距 `1.15 倍`（`276 dxa`），段首同樣以阿拉伯數字 `1`、`2`…… 頂格接 `\t` 開始正文，**每段之間空 1 個空白行**。
+ - **篇末出處與注釋**：
+ - 正文末段空 1 行後，靠右對齊（`right`）標示作者與篇名（如 `作者《篇名》` 或 `《古籍名‧篇名》`），字體 `12 pt`。
+ - 下一行靠左對齊輸出**粗體**「`注釋：`」（`12 pt` 粗體）。
+ - 注釋條目：以 `[1]`、`[2]`、`[3]` 編號，兩端對齊，左縮排 `378 dxa`（`0.67 cm`），懸掛縮排 `378 dxa`，格式為 `[1] 詞語：解釋內容。`（`12 pt` 常规體，行距 `1.15 倍`）。
+ - **全份考材結尾標記**：最後一篇注釋完成後，段前距設為 `45 pt`（`900 dxa`），置中顯示 **`標楷體` `14 pt` 粗體**的「`【閱讀材料完】`」。
+
+======================================================================
+ 五、檔案二：《試題答題簿.docx》逐頁與七大題型排版規格
+ ======================================================================
+ 1. 【第 1 頁：獨立封面頁】
+ - **頂部五連行置中標題**（`標楷體`、**粗體**、置中對齊、固定行高 `28 pt` = `560 dxa`）：
+ - 第 1 行：`中華基督教會基元中學`（`14 pt`）
+ - 第 2 行：`二零二五至二零二六年度`（`13 pt`）
+ - 第 3 行：`模擬考試`（`13 pt`）
+ - 第 4 行：`中國語文 卷一`（`13 pt`）
+ - 第 5 行：`試題答題簿`（`14 pt`）
+ - **考生資料欄（無框線兩欄鎖定表格）**：
+ - 字體：`標楷體`、`13 pt`、**粗體**。
+ - 無框線 3 列 × 2 欄表格（左縮排 `283 dxa` / `0.50 cm`，總寬 `9200 dxa`，左欄寬 `5400 dxa` 靠左，右欄寬 `3800 dxa` **靠右對齊**，上下邊距 `100 dxa`）：
+ - 第 1 列：`級別：中六` ｜ `考生編號：_______________`（15 個半形底線）
+ - 第 2 列：`日期：二零二六年一月二十七日` ｜ `試場編號：_______________`
+ - 第 3 列：`時間：上午8:30-10:00` ｜ `座位編號：_______________`
+ - 空 1 行（`13 pt`）。
+ - **考生須知區塊**（`標楷體`、`13 pt`、常规體）：
+ - 標題：`考生須知：`（左縮排 `283 dxa`）。
+ - 五項須知（兩端對齊，左縮排 `938 dxa` / `1.65 cm`，懸掛縮排 `655 dxa` / `1.16 cm`，固定行高 `20 pt` = `400 dxa`，段前 `9 pt` = `180 dxa`）：
+ - `1. 本試卷分甲、乙兩部。甲部根據「指定閱讀篇章」設問，佔全卷30%；乙部根據另行派發的「閱讀能力考材」設問，佔全卷70%。本卷總分80分，佔本科成績40%。`
+ - `2. 全部問題均須作答，必須根據各有關文章回答問題。`
+ - `3. 在選擇題中，每題選出一個最適合的答案，然後塗滿與答案相應的圓圈。`
+ - `4. 兩篇文章見另行印發的「閱讀能力考材」。`（若為三篇則改為「三篇文章」）
+ - `5. 本試題答題簿共有X頁。`（生成後回填實際總頁數之中文數字，如「九頁」）。
+ - **封面底部「考生得分」計分表**：
+ - 緊接須知下方空 1 行，靠左對齊（左縮排 `283 dxa`），總寬 `3664 dxa`（`6.46 cm`），全表框線為 **`0.5 pt` 黑色實線（`val="single"`, `sz="4"`）**，字體 **`標楷體` `13 pt` 常规體**，儲存格垂直置中（`center`）：
+ - 第 1 列（`trHeight="361"` / `0.64 cm`，合併 2 欄 `gridSpan="2"`）：水平置中顯示「`考生得分`」。
+ - 中間各部列（`trHeight="671"` / `1.18 cm`，左欄寬 `1470 dxa` 水平置中，右欄寬 `2194 dxa` 水平**靠右對齊**）：
+ - `甲部` ｜ `/24`
+ - `乙部第一篇` ｜ `/36`（依實際配分填入）
+ - `乙部第二篇` ｜ `/20`（依實際配分填入；若有三篇則增列 `乙部第三篇`）
+ - 末列（`trHeight="753"` / `1.33 cm`，左欄 `1470 dxa` 置中，右欄 `2194 dxa` 靠右）：`總分` ｜ `/80`
+ - 封面末段後強制分頁（`<w:br w:type="page"/>`），封面頁上**絕對不能有任何題目**。
+
+2. 【第 2 頁起：部別標題、題號與防列點／防黑方點規則】
+ - **部別大標題**：
+ - `甲部： 指定閱讀篇章（30%）`（`新細明體`、`14 pt`、**粗體**、靠左對齊）。
+ - `乙部：閱讀能力考材（70%）`（`新細明體`、`14 pt`、**粗體**、靠左對齊），空 1 行後接置中對齊的 `第一篇`、`第二篇`（`新細明體`、`14 pt`、**粗體**、固定行高 `14 pt` = `280 dxa`）。
+ - **題幹段落格式**：
+ - 大題號 `1.`、`2.`、`3.`…… 靠左對齊（設定位點 `567 dxa`），分題號 `(1)`、`(2)`、`(3)`…… 首行縮排 `240 dxa`（`0.42 cm`）。
+ - 字體 `新細明體 12 pt`，兩端對齊，行距 `1.15 倍`（`276 dxa`），段後 `108 dxa`（`5.4 pt`）。
+ - **嚴禁列點與左側黑色方點（`▪`）鐵律**：
+ - **禁止任何項目符號與自動編號**：所有部別標題、篇次標題（`第一篇`、`第二篇`）、大題號（`1.`、`2.`……）、分題號（`(1)`、`(2)`……）及作答橫線，一律使用純文字一般段落（`Normal` 樣式）手動輸入文字與縮排，**嚴禁**套用任何項目符號樣式（`List Bullet`）、自動編號清單（`numPr`）或任何圓點／方點符號（`•`、`▪`）。
+ - **禁止設定導致左側黑方點（`▪`）的分頁段落屬性**：**嚴禁**在篇次標題、題幹段落或作答橫線段落設定 `keep_with_next = True`、`keep_together = True` 或 `page_break_before = True`（僅在表格儲存格設定 `cantSplit` 以防表格單列斷裂；如需換頁一律使用獨立的強制分頁符 `<w:br w:type="page"/>`），確保 Word 顯示編輯標記時左側邊界乾淨無任何一點一點的黑色方點（`▪`）。
+
+3. 【七大核心題型之精確表格與橫線 XML 排版規格】
+ - **題型 A：文言字詞解釋題（無框線三欄對齊表，橫線鎖定在右側同一行）**
+ - 總寬 `8451 dxa`（`14.91 cm`），全表無框線（`none`），三欄欄寬嚴格設定為：**`[600, 5551, 2300] dxa`**，並將全表儲存格左右內邊距（`tblCellMar` 之 `left` / `right`）設為 `40 dxa`（`0.07 cm`）。
+ - 每題一列：第 1 欄放分題號 `(1)`；第 2 欄放原句及篇名，其中被考核的字詞必須設為**粗體**（例如：`「………」《篇名》`）；第 3 欄靠左對齊放入 `字詞：________`（`7` 至 `8` 個半形底線 `_`）。
+ - **強制同行鐵律（嚴禁換行至下一行）**：第 3 欄寬度 `2300 dxa`（`4.06 cm`）必須完整容納「`字詞：________`」於**同一水平行**，橫線必須緊接在冒號「`：`」的正右側；**絕對禁止**在冒號後方插入換行符號（`\n`）或建立新段落，確保絕不會掉到下一行。
+ - **題型 B：標準四選一單項選擇題（無框線 4 列 × 5 欄極致緊湊選項表）**
+ - 總寬 `8173 dxa`（`14.42 cm`），全表無框線（`none`），5 欄欄寬嚴格設定為：**`[5915, 564, 565, 564, 565] dxa`**（左側選項文字寬 `10.43 cm`，右側 `A B C D` 四欄每欄僅佔約 `1.00 cm` = `564 dxa`，視覺上極度緊湊聚攏，嚴禁平均分配欄寬！）。
+ - 儲存格內邊距（`tblCellMar`）左右設為 `40 dxa`（`0.07 cm`），確保圓圈不折行：
+ - Row 0：`A 選項一內容`（`A` 後接一個全形空格 `\u3000`）｜置中 `A`｜置中 `B`｜置中 `C`｜置中 `D`
+ - Row 1：`B 選項二內容`｜置中 `○`｜置中 `○`｜置中 `○`｜置中 `○`
+ - Row 2：`C 選項三內容`｜空｜空｜空｜空
+ - Row 3：`D 選項四內容`｜空｜空｜空｜空
+ - **題型 C：組合型多項選擇題（①②③④ 組合選項，無框線 5 列 × 5 欄緊湊表）**
+ - 總寬 `8410 dxa`（`14.83 cm`），全表無框線（`none`），5 欄欄寬嚴格設定為：**`[6152, 564, 565, 564, 565] dxa`**。
+ - Row 0：第 1 欄內分為四個段落，依序書寫 `① 陳述一`、`② 陳述二`、`③ 陳述三`、`④ 陳述四`（圈號後接全形空格 `\u3000`）；第 2 至 5 欄留空。
+ - Row 1：`A ①、②`｜置中 `A`｜置中 `B`｜置中 `C`｜置中 `D`
+ - Row 2：`B ①、③`｜置中 `○`｜置中 `○`｜置中 `○`｜置中 `○`
+ - Row 3：`C ②、④`｜空｜空｜空｜空
+ - Row 4：`D ③、④`｜空｜空｜空｜空
+ - **題型 D：三式判斷題（「正確」、「錯誤」、「無從判斷」，極致緊湊比例表）**
+ - 總寬 `8654 dxa`（`15.26 cm`），全表無框線（`none`），4 欄欄寬嚴格分配為：**`[6528, 709, 709, 708] dxa`**（左側陳述內容佔 `75.4%` 寬度 = `11.51 cm`，右側三個判斷欄共佔 `24.6%` 寬度，每欄僅 `709 dxa` = `1.25 cm`，嚴禁拉闊或均分！）。
+ - Row 0：第 1 欄留空；第 2 欄置中 `正確`；第 3 欄置中 `錯誤`；第 4 欄置中 `無從` 與 `判斷`（兩行置中，或單行緊湊置中，確保不擠壓左側陳述欄）。
+ - Row 1 起（每句陳述一列）：第 1 欄靠左放陳述句；第 2、3、4 欄水平置中各放一個 `○`。
+ - （若設二式判斷題「`是` / `否`」，則採用 3 欄表，欄寬 **`[6528, 709, 709] dxa`**，總寬 `7946 dxa`。）
+ - **題型 E：段落結構劃分選擇題（雙表組合）**
+ - 上方構造表：總寬 `5897 dxa`，4 欄 **`[629, 1756, 1756, 1756] dxa`**。Row 0 首欄全無框線留空，後三欄僅設底框線（`bottom="single"`）並置中顯示 `第一部分`、`第二部分`、`第三部分`；Row 1–4 首欄分別為 `A`、`B`、`C`、`D`（僅設右框線 `right="single"`），後三欄四邊具 `0.5 pt` 單實線框線並置中填入段落區間（如 `第1至5段`）。
+ - 下方作答表：緊接空一行後插入無框線 2 列 × 4 欄表，總寬 `2258 dxa`，欄寬 **`[564, 565, 564, 565] dxa`**，Row 0 置中 `A B C D`，Row 1 置中 `○ ○ ○ ○`。
+ - **題型 F：限定兩字詞語方格題 ＆ 原文句十格摘錄題**
+ - **限定兩字詞語方格題**（如修辭手法或概括詞）：1 列 × 4 欄表格，列高 `567 dxa`（`1.00 cm`），欄寬 **`[992, 709, 709, 2928] dxa`**。第 1 欄無框線靠左寫「`手法：`」（或「`答案：`」）；第 2、3 欄四邊均設 `0.5 pt` 黑色實線框線構成兩個緊鄰方格供學生填入兩字詞語；第 4 欄無框線留白。
+ - **原文句摘錄題**（如摘錄十字文言句）：1 列 × 10 欄等寬方格表，總寬 `5603 dxa`，每欄寬 `560 dxa`（`0.99 cm`），列高 `567 dxa`（`1.00 cm`），全表 `0.5 pt` 黑色實線格線，所有儲存格水平及垂直置中，標點符號預先填入對應格內（如第 5 格 `，`，第 10 格 `。`）。
+ - **題型 G：比較／分析填充表格題（雙線外框表格）**
+ - 總寬 `8665 dxa`（`15.28 cm`），3 欄欄寬 **`[1436, 3544, 3685] dxa`**。
+ - 表格外框（上、下、左、右）及表頭列（Row 0）底框線採用雙實線（`val="double"`, `sz="4"`），其餘內部格線採用單實線（`val="single"`, `sz="4"`）。
+ - Row 0 置中表頭（如 `情景` ｜ `象徵` ｜ `感悟`）；Row 1 為示範列預填參考範例；Row 2 起待填儲存格內放入連續半形底線（每行 28 個 `_`，視配分排 2 至 3 行，每行獨立段落，行距 `1.5 倍`，段前段後 `0 pt`，確保不折行）。
+ - **題型 H：短答題與長題目作答橫線（1.5 倍行距與防換行長度鎖死）**
+ - **區塊引文**（若題目附帶引文）：左縮排 `480 dxa`（`0.85 cm`），段前 `180 dxa`（`9 pt`）、段後 `180 dxa`（`9 pt`），字體 **`標楷體` `12 pt`**。
+ - **橫線數量配置**：
+ - **2 分短答題**：設定 **3 條**作答橫線；
+ - **3 分短答題**：設定 **4 條**作答橫線；
+ - **4 分長題目**：設定 **6 條**作答橫線。
+ - **橫線排版與防換行強制參數**：
+ - 每條橫線必須是獨立的一般段落（`<w:p>`，`Normal` 樣式），左縮排設為 `482 dxa`（`0.85 cm`），右縮排設為 `0 dxa`，**嚴禁**套用項目符號或 `keep_with_next` / `keep_together` 屬性（消除左側 `▪` 方點）。
+ - 行距嚴格設定為 Word 的 **`1.5 倍行距`**（`line_spacing = 1.5`，XML 為 `w:line="360" w:lineRule="auto"`），且所有作答橫線的**段前距（`space_before`）及段後距（`space_after`）均必須精確設為 `0 pt`（`0 dxa`）**（僅第一條橫線上方可按需要設 `6 pt` 間距，其餘橫線之間嚴禁插入額外段距），確保橫線之間為標準 `1.5` 倍行距。
+ - **長度絕對鎖死**：每條橫線統一使用 **`70` 個連續半形底線字元 `_`**（`Times New Roman 12 pt` 下寬度約為 `14.0 cm`，佔可用頁面寬度 `17.0 cm` 的 **82.4%**，嚴格在 85% 以內），絕不觸及右側邊界，100% 防止自動換行或斷裂成虛線！
+ - **試題答題簿結尾標記**：最後一題作答橫線下方空一行，置中顯示 `標楷體` `13–14 pt` 的「`【試卷完】`」。
+
+======================================================================
+ 六、檔案三：《評分參考.docx》格式與長題目評分準則規格
+ ======================================================================
+ 1. 【版面基礎與紅色答案視覺規範】：
+ - 以 `試題答題簿.docx` 為完整結構基底，保留獨立封面頁、頁首頁尾（頁首標題改為 `中六 中國語文 卷一 評分參考`）、全部題號與題幹。
+ - 封面第 5 行標題改為置中**鮮紅色（`color="FF0000"`）、`標楷體` `14 pt` 粗體**的「`【評分參考】`」。
+ - **所有參考答案均須以鮮紅色（`color="FF0000"`）顯示**，與黑色題幹清晰區隔：
+ - **選擇題與判斷題**：將正確選項對應的空白圓圈 `○` 替換為實心黑圓點字符 **`●`**（U+25CF）並設為紅色 `FF0000`。
+ - **字詞解釋題與方格題**：直接以紅色文字在冒號後或方格內填入標準答案（如 `蓋：因為`），不留空白底線。
+ - **短答題、長題目與表格填充題**：表格填充題直接於格內輸出紅色參考答案；所有問答題（包括 2 至 3 分短答題及 4 分長題目）的紅色參考答案**必須附有底線**（左縮排 `482 dxa`、**`1.5 倍行距`**，將紅色答案文字設定紅色單底線 `<w:u w:val="single" w:color="FF0000"/>` 或直接書寫於答題橫線上；2 至 3 分短答題於每個得分點後以括號標註配分，例如 `（1分）`）。此外，每題問答題答案（及 4 分題「入品表」）結束後，**必須與下一題之間空出一行**（插入空行或設定段後距 `12 pt` = `240 dxa`），確保答案與下一題之間有清晰行距區隔，絕不緊貼下一題。
+
+2. 【4 分長題目之高品質參考答案強制規格】：
+ - **字數與結構硬指標**：凡屬 **4 分** 的長題目，其參考答案必須為**一段完整、連貫、氣脈暢通的論述段落（嚴禁使用條列式分點、嚴禁在段中標註 `（1分）` 等配分字樣）**，且總字數**必須達到 170 字以上（建議撰寫 200 至 280 字）**。
+ - **四項內容品質鐵律**：
+ 1. **主題句**：首句必須為明確且具高度概括性的主題句，直接回應題旨或立場；
+ 2. **文本依據（嚴禁直引原文）**：論證過程中必須緊扣文章情節或細節作為依據，但**不可直接抄錄原文文句**，必須將文言或白話原文語譯、轉化為自己的分析語言並自然融入行文中；
+ 3. **分析深度**：說理層層遞進，邏輯嚴密，兼顧表層內容與深層意蘊或寫作手法；
+ 4. **語言風格**：行文自然、妥帖、地道，符合香港 DSE 中文科評卷參考的專業典雅語氣，嚴禁出現機械生硬的翻譯腔或「首先、其次、綜上所述」等刻板 AI 套話。
+
+3. 【4 分長題目專屬「紅色框線入品表」精確 XML 結構】：
+ - 在每道 4 分長題目的紅色參考答案段落下方，必須緊接輸出一個紅色 `12 pt` 段落「`入品表：`」，其下緊接建立一個 **8 列 × 4 欄**的評分標準表格：
+ - **表格尺寸與框線**：總寬 `9209 dxa`（`16.24 cm`），四欄欄寬嚴格設定為：**`[1128, 3120, 3156, 1805] dxa`**。全表所有外框線與內部格線均為 **`0.5 pt` 鮮紅色實線（`val="single"`, `sz="4"`, `color="FF0000"`）**，表內文字均為 `新細明體 12 pt` 紅色（`FF0000`），水平與垂直置中對齊。
+ - **表頭列（Row 0）動態命名規則（絕對禁止寫「要求甲」「要求乙」字眼！）**：
+ - 第 1 欄（寬 `1128 dxa`）：`品第`
+ - 第 2 欄（寬 `3120 dxa`）：**必須因題制宜，精準概括該題第一個核心評核向度**（例如：`說明作者對杜甫處境的理解`、`指出主人公轉變前的性格`、`準確理解「氣」與「義」的含義`）。
+ - 第 3 欄（寬 `3156 dxa`）：**必須因題制宜，精準概括該題第二個核心評核向度**（例如：`分析引用典故的抒情作用`、`詳述促成其轉變的關鍵事件`、`結合具體事例說明兩者如何體現`）。
+ - 第 4 欄（寬 `1805 dxa`）：**必須因題制宜，寫明整體闡釋向度**（例如：`闡釋`、`闡釋作用`、`闡釋關係`）。
+ - **五個品第（共 7 數據列，Rows 1–7）與儲存格合併結構**：
+ - **Row 1（上品）**：`上品（4分）` ｜ `準確說明`（或 `深刻`） ｜ `準確說明`（或 `具體`） ｜ `清晰完備`（或 `飽滿`）
+ - **Row 2（中上品）**：`中上品（3分）` ｜ `清楚說明`（或 `準確`） ｜ `清楚說明`（或 `合理`） ｜ `具體`（或 `平穩`）
+ - **Row 3 & Row 4（中下品，第 1 欄與第 4 欄跨兩列垂直合併 `vMerge`）**：
+ - Row 3：`中下品（2分）`（`vMerge="restart"`） ｜ `尚能說明` ｜ `尚能說明` ｜ `簡略`（`vMerge="restart"`）
+ - Row 4：（`vMerge="continue"`） ｜ `尚能說明`（或 `欠準確`） ｜ `缺乏說明`（或 `含糊`） ｜ （`vMerge="continue"`）
+ - **Row 5 & Row 6（下品，第 1 欄與第 4 欄跨兩列垂直合併 `vMerge`）**：
+ - Row 5：`下品（1分）`（`vMerge="restart"`） ｜ `尚能說明` ｜ `缺乏說明` ｜ `粗疏`（`vMerge="restart"`）
+ - Row 6：（`vMerge="continue"`） ｜ `缺乏說明` ｜ `尚能說明` ｜ （`vMerge="continue"`）
+ - **Row 7（不入品，第 2 欄與第 3 欄水平合併 `gridSpan="2"`，寬 `6276 dxa`）**：
+ - `不入品（0分）` ｜ `錯誤／欠缺`（橫跨第 2、3 欄） ｜ `紊亂`
+
+======================================================================
+ 七、執行工作流程與自我核查清單
+ ======================================================================
+ 當要求出卷時，請按以下步驟執行：
+ 1. **確認輸入與乙部篇章來源模式**：檢查文末【本次出卷設定】指定的乙部篇章來源模式：
+ - **AI 自行尋找篇章**：無須等待或向用家索取乙部文章，立即按指定篇數（兩篇或三篇）精選高質素且具深度之課外白話文及課外文言文，直接進入自動擬題與生成程序。
+ - **用家提供篇章**：讀取用家貼上的文字或隨附上傳之圖片／PDF／文件作為乙部文章；若用家尚未提供乙部文章，先簡短禮貌地請用家貼上或上載乙部篇章；一旦獲得文章，立即進入自動擬題與生成程序。
+ - **混合提供模式**：讀取用家已提供的部分篇章（文字或附件），並由 AI 自行精選剩餘欠缺之課外白話文或文言文篇章補足至指定總篇數（兩篇或三篇），隨即進入自動擬題與生成程序。
+ 2. **雙重頁數回填**：先在記憶體中建構 `閱讀能力考材.docx` 與 `試題答題簿.docx` 並計算實際總頁數（可透過 LibreOffice / `pypdf` 轉檔或精準估算確認總頁數），將封面「考生須知」中的「共有X頁」自動更新為準確的中文數字後再儲存最終 `.docx`。
+ 3. **執行前終極核查**：
+ - [ ] 三個實體 `.docx` 檔均已成功生成並附於回覆中，無純文字或 Markdown 傾倒。
+ - [ ] 所有題目皆為原創，未抄襲任何舊模擬卷的題幹、選項或答案。
+ - [ ] 甲部總分 = 24 分，乙部總分 = 56 分，全卷總分 = 80 分，單題最高不超過 4 分。
+ - [ ] 三份文件封面均為獨立第 1 頁，無頁首頁尾，且右側「考生編號／試場編號／座位編號」底線無折行。
+ - [ ] 全卷無任何項目符號列點或左側黑色方點（`▪`），文言字詞解釋題（題型 A）第 3 欄（`2300 dxa`）的橫線均緊接在「`字詞：`」右側同一行，絕不折行至下一行。
+ - [ ] 所有多項選擇題右側 `A B C D` 欄寬極度緊湊（`564 dxa`），三式判斷題右側欄寬極度緊湊（`709 dxa`）。
+ - [ ] 所有作答橫線均為 `70` 個半形底線、**`1.5` 倍行距**（段前、段後 `0 pt`）、不自動換行。
+ - [ ] `評分參考.docx` 中所有答案為紅色，問答題答案均附有底線（`1.5` 倍行距）並與下一題之間隔行保留清晰行距，且每道 4 分題均有超過 170 字的一段式高質答案及 8 列紅色框線「入品表」（表頭已因題制宜替換具體評核要求）。
+</script>
 	
 
 </body>
