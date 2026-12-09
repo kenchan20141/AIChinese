@@ -29875,25 +29875,33 @@ function submitToLitAnswerGen() {
     });
 }
 
-	
-// 卡片可複選切換：「稍後上傳附件」與「選擇指定範文」互不影響
+	// ==================================================
+// === [完整版] 測考批改視窗處理邏輯 ===
+// ==================================================
+ 
+window._pendingExamGradingPrompt = "";
+ 
+// 1. 閱讀篇章：卡片可複選切換（「稍後上傳附件」與「選擇指定範文」互不影響）
 function toggleExamGradingPassageMode(mode, el) {
     const isNowActive = !el.classList.contains('active');
     el.classList.toggle('active', isNowActive);
  
     if (mode === 'attach') {
-        document.getElementById('examGradingPassageAttach').value = isNowActive ? "true" : "false";
+        const attachInput = document.getElementById('examGradingPassageAttach');
+        if (attachInput) attachInput.value = isNowActive ? "true" : "false";
     } else if (mode === 'template') {
-        document.getElementById('examGradingPassageTemplateActive').value = isNowActive ? "true" : "false";
+        const templateActiveInput = document.getElementById('examGradingPassageTemplateActive');
+        if (templateActiveInput) templateActiveInput.value = isNowActive ? "true" : "false";
+ 
         const inputSection = document.getElementById('examGradingPassageInputSection');
         const passageInput = document.getElementById('examGradingPassageInput');
         const templateSelect = document.getElementById('examGradingPassageTemplateSelect');
  
         if (isNowActive) {
-            inputSection.style.display = 'block';
+            if (inputSection) inputSection.style.display = 'block';
         } else {
-            inputSection.style.display = 'none';
-            passageInput.value = "";
+            if (inputSection) inputSection.style.display = 'none';
+            if (passageInput) passageInput.value = "";
             if (templateSelect) {
                 Array.from(templateSelect.options).forEach((opt, i) => {
                     if (i > 0) {
@@ -29907,7 +29915,7 @@ function toggleExamGradingPassageMode(mode, el) {
     }
 }
  
-// 下拉選單複選邏輯：選取後將範文加入文字框並標示 ✓，再點選一次可取消該篇
+// 2. 閱讀篇章：下拉選單複選邏輯（選取加入文字框並標示 ✓，再點選可取消）
 function handleExamGradingTemplateSelect(selectEl) {
     const idx = selectEl.selectedIndex;
     if (idx <= 0) return;
@@ -29921,26 +29929,61 @@ function handleExamGradingTemplateSelect(selectEl) {
     const fullBlock = `【${rawTitle}】\n${content}`;
  
     if (opt.dataset.selected === 'true') {
-        // 已選過 -> 取消選取並從文字框移除
         opt.dataset.selected = 'false';
         opt.textContent = rawTitle;
-        textarea.value = textarea.value
-            .replace(`\n\n${fullBlock}`, '')
-            .replace(`${fullBlock}\n\n`, '')
-            .replace(fullBlock, '')
-            .trim();
+        if (textarea) {
+            textarea.value = textarea.value
+                .replace(`\n\n${fullBlock}`, '')
+                .replace(`${fullBlock}\n\n`, '')
+                .replace(fullBlock, '')
+                .trim();
+        }
     } else {
-        // 未選過 -> 附加進文字框
         opt.dataset.selected = 'true';
         opt.textContent = `✓ ${rawTitle}`;
-        const current = textarea.value.trim();
-        textarea.value = current ? `${current}\n\n${fullBlock}` : fullBlock;
+        if (textarea) {
+            const current = textarea.value.trim();
+            textarea.value = current ? `${current}\n\n${fullBlock}` : fullBlock;
+        }
     }
  
-    // 回到「自訂篇章」，方便繼續加入下一篇
     selectEl.selectedIndex = 0;
 }
  
+// 3. 題目及答題來源切換（「稍後上傳附件」vs「文字 / OCR」）
+function selectExamGradingInputMode(mode, el) {
+    const inputModeEl = document.getElementById('examGradingInputMode');
+    if (inputModeEl) inputModeEl.value = mode;
+    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
+    cards.forEach(card => card.classList.remove('active'));
+    el.classList.add('active');
+    const articleSection = document.getElementById('examGradingArticleSection');
+    if (articleSection) articleSection.style.display = (mode === 'paste') ? 'block' : 'none';
+}
+ 
+// 4. 參考答案切換（「不提供答案」vs「稍後上傳附件」）
+function selectExamGradingRefAnswerMode(mode, el) {
+    const refModeEl = document.getElementById('examGradingRefAnswerMode');
+    if (refModeEl) refModeEl.value = mode;
+    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
+    cards.forEach(card => card.classList.remove('active'));
+    el.classList.add('active');
+}
+ 
+// 5. 閱讀篇章 OCR 與 題目答題 OCR
+function triggerExamGradingPassageOCR() {
+    sessionStorage.setItem('sansi_current_editing_id', 'examGradingPassageInput');
+    const ocrWindow = window.open('toolbox/ocr2.html?mode=text', 'OCRWindow', 'width=900,height=850,scrollbars=yes,resizable=yes');
+    if (ocrWindow) ocrWindow.focus();
+}
+ 
+function triggerExamGradingOCR() {
+    sessionStorage.setItem('sansi_current_editing_id', 'examGradingArticleInput');
+    const ocrWindow = window.open('toolbox/ocr2.html?mode=text', 'OCRWindow', 'width=900,height=850,scrollbars=yes,resizable=yes');
+    if (ocrWindow) ocrWindow.focus();
+}
+ 
+// 6. 送出組裝指令並開啟私隱提醒視窗
 function submitToExamGrading() {
     const inputModeEl = document.getElementById('examGradingInputMode');
     const contentEl = document.getElementById('examGradingArticleInput');
@@ -29952,8 +29995,10 @@ function submitToExamGrading() {
         return;
     }
  
-    const useAttach = document.getElementById('examGradingPassageAttach').value === "true";
-    const useTemplate = document.getElementById('examGradingPassageTemplateActive').value === "true";
+    const attachEl = document.getElementById('examGradingPassageAttach');
+    const templateActiveEl = document.getElementById('examGradingPassageTemplateActive');
+    const useAttach = attachEl ? (attachEl.value === "true") : true;
+    const useTemplate = templateActiveEl ? (templateActiveEl.value === "true") : false;
     const passageEl = document.getElementById('examGradingPassageInput');
     const passage = (useTemplate && passageEl) ? passageEl.value.trim() : "";
  
@@ -29989,10 +30034,39 @@ function submitToExamGrading() {
         finalPrompt += `【官方參考文件】\n(本次未額外附上官方參考文件，若為十二指定範文請結合知識庫評核，或依隨附文本與 DSE 評核準則嚴謹批改。)\n`;
     }
  
-    // 暫存完整指令，並彈出極簡私隱提醒視窗
     window._pendingExamGradingPrompt = finalPrompt;
-    document.getElementById('examPrivacyModal').style.display = 'flex';
-    if (navigator.vibrate) navigator.vibrate(25);
+    const privacyModal = document.getElementById('examPrivacyModal');
+    if (privacyModal) {
+        privacyModal.style.display = 'flex';
+        if (navigator.vibrate) navigator.vibrate(25);
+    } else {
+        confirmExamPrivacyAndGo();
+    }
+}
+ 
+// 7. 私隱提醒視窗控制
+function closeExamPrivacyModal() {
+    const privacyModal = document.getElementById('examPrivacyModal');
+    if (privacyModal) privacyModal.style.display = 'none';
+}
+ 
+function confirmExamPrivacyAndGo() {
+    const finalPrompt = window._pendingExamGradingPrompt;
+    closeExamPrivacyModal();
+ 
+    if (!finalPrompt) return;
+ 
+    navigator.clipboard.writeText(finalPrompt).then(() => {
+        const isAppleDevice = /Macintosh|iPhone|iPad|iPod/i.test(navigator.userAgent);
+        if (isAppleDevice) {
+            window.location.href = "https://gemini.google.com/app";
+        } else {
+            safeOpenGem("https://gemini.google.com/app");
+        }
+    }).catch(err => {
+        alert("複製指令失敗，請手動複製。");
+        console.error(err);
+    });
 }
 
 // ==================================================
