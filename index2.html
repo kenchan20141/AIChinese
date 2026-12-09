@@ -17070,13 +17070,14 @@ const textLibrary = {
         });
     }
  
-    // ★★★ 新增：將範文同步載入到「測考批改」的下拉選單中 ★★★
+// ★★★ 載入「測考批改」指定範文下拉選單（與分步點評【中文】一致） ★★★
     const examGradingTemplateSelect = document.getElementById('examGradingPassageTemplateSelect');
     if (examGradingTemplateSelect && examGradingTemplateSelect.options.length <= 1) {
         textLibrary.texts.forEach(text => {
             const option = document.createElement('option');
             option.value = text.content;
             option.textContent = text.title;
+            option.dataset.title = text.title;
             examGradingTemplateSelect.appendChild(option);
         });
     }
@@ -29839,54 +29840,69 @@ function submitToLitAnswerGen() {
 }
 
 	
-// ==================================================
-// === [新增] 測考批改視窗處理邏輯 ===
-// ==================================================
+// 卡片可複選切換：「稍後上傳附件」與「選擇指定範文」互不影響
+function toggleExamGradingPassageMode(mode, el) {
+    const isNowActive = !el.classList.contains('active');
+    el.classList.toggle('active', isNowActive);
  
-function selectExamGradingPassageMode(mode, el) {
-    document.getElementById('examGradingPassageMode').value = mode;
-    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
-    cards.forEach(card => card.classList.remove('active'));
-    el.classList.add('active');
+    if (mode === 'attach') {
+        document.getElementById('examGradingPassageAttach').value = isNowActive ? "true" : "false";
+    } else if (mode === 'template') {
+        document.getElementById('examGradingPassageTemplateActive').value = isNowActive ? "true" : "false";
+        const inputSection = document.getElementById('examGradingPassageInputSection');
+        const passageInput = document.getElementById('examGradingPassageInput');
+        const templateSelect = document.getElementById('examGradingPassageTemplateSelect');
  
-    const inputSection = document.getElementById('examGradingPassageInputSection');
-    const passageInput = document.getElementById('examGradingPassageInput');
-    const templateSelect = document.getElementById('examGradingPassageTemplateSelect');
- 
-    if (mode === 'template') {
-        inputSection.style.display = 'block';
-    } else {
-        inputSection.style.display = 'none';
-        passageInput.value = "";
-        templateSelect.value = "";
+        if (isNowActive) {
+            inputSection.style.display = 'block';
+        } else {
+            inputSection.style.display = 'none';
+            passageInput.value = "";
+            if (templateSelect) {
+                Array.from(templateSelect.options).forEach((opt, i) => {
+                    if (i > 0) {
+                        opt.dataset.selected = 'false';
+                        opt.textContent = opt.dataset.title || opt.textContent.replace(/^✓\s*/, '');
+                    }
+                });
+                templateSelect.selectedIndex = 0;
+            }
+        }
     }
 }
  
-function selectExamGradingInputMode(mode, el) {
-    document.getElementById('examGradingInputMode').value = mode;
-    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
-    cards.forEach(card => card.classList.remove('active'));
-    el.classList.add('active');
-    document.getElementById('examGradingArticleSection').style.display = (mode === 'paste') ? 'block' : 'none';
-}
+// 下拉選單複選邏輯：選取後將範文加入文字框並標示 ✓，再點選一次可取消該篇
+function handleExamGradingTemplateSelect(selectEl) {
+    const idx = selectEl.selectedIndex;
+    if (idx <= 0) return;
  
-function selectExamGradingRefAnswerMode(mode, el) {
-    document.getElementById('examGradingRefAnswerMode').value = mode;
-    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
-    cards.forEach(card => card.classList.remove('active'));
-    el.classList.add('active');
-}
+    const opt = selectEl.options[idx];
+    const content = opt.value;
+    const rawTitle = opt.dataset.title || opt.textContent.replace(/^✓\s*/, '');
+    opt.dataset.title = rawTitle;
  
-function triggerExamGradingPassageOCR() {
-    sessionStorage.setItem('sansi_current_editing_id', 'examGradingPassageInput');
-    const ocrWindow = window.open('toolbox/ocr2.html?mode=text', 'OCRWindow', 'width=900,height=850,scrollbars=yes,resizable=yes');
-    if (ocrWindow) ocrWindow.focus();
-}
+    const textarea = document.getElementById('examGradingPassageInput');
+    const fullBlock = `【${rawTitle}】\n${content}`;
  
-function triggerExamGradingOCR() {
-    sessionStorage.setItem('sansi_current_editing_id', 'examGradingArticleInput');
-    const ocrWindow = window.open('toolbox/ocr2.html?mode=text', 'OCRWindow', 'width=900,height=850,scrollbars=yes,resizable=yes');
-    if (ocrWindow) ocrWindow.focus();
+    if (opt.dataset.selected === 'true') {
+        // 已選過 -> 取消選取並從文字框移除
+        opt.dataset.selected = 'false';
+        opt.textContent = rawTitle;
+        textarea.value = textarea.value
+            .replace(`\n\n${fullBlock}`, '')
+            .replace(`${fullBlock}\n\n`, '')
+            .replace(fullBlock, '')
+            .trim();
+    } else {
+        // 未選過 -> 附加進文字框
+        opt.dataset.selected = 'true';
+        opt.textContent = `✓ ${rawTitle}`;
+        const current = textarea.value.trim();
+        textarea.value = current ? `${current}\n\n${fullBlock}` : fullBlock;
+    }
+ 
+    // 回到「自訂篇章」，方便繼續加入下一篇
+    selectEl.selectedIndex = 0;
 }
  
 function submitToExamGrading() {
@@ -29900,21 +29916,30 @@ function submitToExamGrading() {
         return;
     }
  
+    const useAttach = document.getElementById('examGradingPassageAttach').value === "true";
+    const useTemplate = document.getElementById('examGradingPassageTemplateActive').value === "true";
+    const passageEl = document.getElementById('examGradingPassageInput');
+    const passage = (useTemplate && passageEl) ? passageEl.value.trim() : "";
+ 
+    if (!useAttach && !passage) {
+        alert("請至少啟用「稍後上傳附件」，或選擇／輸入閱讀篇章內容！");
+        return;
+    }
+ 
     const inputMode = inputModeEl.value;
     const content = contentEl.value.trim();
     const refAnswerMode = refAnswerModeEl ? refAnswerModeEl.value : 'none';
  
     let finalPrompt = basePromptEl.textContent.trim();
  
-    const passageEl = document.getElementById('examGradingPassageInput');
-    const passage = passageEl ? passageEl.value.trim() : "";
- 
-    finalPrompt += `\n\n=== 📝 待評核學生試卷及篇章來源 ===\n`;
-    if (passage !== "") {
-        finalPrompt += `【閱讀篇章】\n${passage}\n\n`;
-    } else {
-        finalPrompt += `【閱讀篇章】\n(請讀取我隨後以附件形式上傳的閱讀篇章圖片 / PDF / 文檔)\n\n`;
+    finalPrompt += `\n\n=== 📝 待評核學生試卷及篇章來源 ===\n【閱讀篇章】\n`;
+    if (useAttach) {
+        finalPrompt += `(請讀取我隨後以附件形式上傳的閱讀篇章圖片 / PDF / 文檔)\n`;
     }
+    if (passage !== "") {
+        finalPrompt += `${passage}\n`;
+    }
+    finalPrompt += `\n`;
  
     if (inputMode === 'paste' && content !== "") {
         finalPrompt += `【學生答題內容（題目及答案）】\n${content}\n\n`;
@@ -29928,17 +29953,10 @@ function submitToExamGrading() {
         finalPrompt += `【官方參考文件】\n(本次未額外附上官方參考文件，若為十二指定範文請結合知識庫評核，或依隨附文本與 DSE 評核準則嚴謹批改。)\n`;
     }
  
-    navigator.clipboard.writeText(finalPrompt).then(() => {
-        const isAppleDevice = /Macintosh|iPhone|iPad|iPod/i.test(navigator.userAgent);
-        if (isAppleDevice) {
-            window.location.href = "https://gemini.google.com/app";
-        } else {
-            safeOpenGem("https://gemini.google.com/app");
-        }
-    }).catch(err => {
-        alert("複製指令失敗，請手動複製。");
-        console.error(err);
-    });
+    // 暫存完整指令，並彈出極簡私隱提醒視窗
+    window._pendingExamGradingPrompt = finalPrompt;
+    document.getElementById('examPrivacyModal').style.display = 'flex';
+    if (navigator.vibrate) navigator.vibrate(25);
 }
 
 // ==================================================
@@ -30946,27 +30964,28 @@ document.addEventListener('DOMContentLoaded', function() {
             </div>
         </div>
  
-        <!-- 1. 閱讀篇章來源 (二選一卡片) -->
+<!-- 1. 閱讀篇章來源（兩張卡片可複選） -->
         <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">閱讀篇章</label>
         <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 20px;">
-            <div class="gemini-ui-card active" onclick="selectExamGradingPassageMode('attach', this)">
+            <div class="gemini-ui-card active" onclick="toggleExamGradingPassageMode('attach', this)">
                 <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
                 <span style="font-size: 0.85rem;">稍後上傳附件</span>
             </div>
-            <div class="gemini-ui-card" onclick="selectExamGradingPassageMode('template', this)">
+            <div class="gemini-ui-card" onclick="toggleExamGradingPassageMode('template', this)">
                 <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
                 <span style="font-size: 0.85rem;">選擇指定範文</span>
             </div>
         </div>
-        <input type="hidden" id="examGradingPassageMode" value="attach">
+        <input type="hidden" id="examGradingPassageAttach" value="true">
+        <input type="hidden" id="examGradingPassageTemplateActive" value="false">
  
-        <!-- 閱讀篇章下拉選單與文字框 (預設隱藏) -->
+        <!-- 閱讀篇章下拉選單與文字框 (預設隱藏，與分步點評【中文】一致，支援複選) -->
         <div id="examGradingPassageInputSection" style="display: none; margin-bottom: 25px;">
-            <select id="examGradingPassageTemplateSelect" class="no-modal-editor" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; font-size: 0.95rem; outline: none; background-color: #fcfdfd; cursor: pointer;" onchange="if(this.value) document.getElementById('examGradingPassageInput').value = this.value;">
+            <select id="examGradingPassageTemplateSelect" class="no-modal-editor" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; font-size: 0.95rem; outline: none; background-color: #fcfdfd; cursor: pointer;" onchange="handleExamGradingTemplateSelect(this)">
                 <option value="">自訂篇章</option>
             </select>
             <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 5px;">
-                <textarea id="examGradingPassageInput" class="no-modal-editor" rows="4" placeholder="請選擇範文或貼上內容..." style="width: 100%; padding: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; resize: vertical;"></textarea>
+                <textarea id="examGradingPassageInput" class="no-modal-editor" rows="4" placeholder="請選擇範文（可連續選取多篇）或貼上內容..." style="width: 100%; padding: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; resize: vertical;"></textarea>
                 <button class="btn-action" style="background-color: #17a2b8; padding: 4px 12px; font-size: 0.8rem; margin: 0; border-radius: 4px;" onclick="triggerExamGradingPassageOCR()">
                     <i class="fas fa-camera"></i> OCR
                 </button>
@@ -31019,7 +31038,6 @@ document.addEventListener('DOMContentLoaded', function() {
     </div>
 </div>
  
-<!-- 測考批改內置指令 (純文字資料區塊，一字不漏保存) -->
 <script type="text/plain" id="examGradingBasePrompt">
 # Role and Objective
 你是一位香港 DSE 中國語文科的資深權威名師及閱卷員。你的專屬任務是接收用家上傳的「學生答卷原檔（PDF 或圖片）」、「題目及篇章（涵蓋十二指定範文及課外篇章）」以及「官方參考文件（參考答案、評分準則、教師會議文件）」，進行極度嚴謹的自動化評核，並最終強制使用 Python 生成一份**兼具「原卷真實紅筆批改（含間線及對錯符號）」與「現代刊物風診斷附頁」的 PDF 批改報告**供下載。
@@ -31034,6 +31052,9 @@ document.addEventListener('DOMContentLoaded', function() {
 - **選擇題／判斷題**：在學生填塗或作答位置旁直接畫上紅筆 `✓` 或 `✗`。
 - **短答及長問答題**：在學生寫對的關鍵詞句下方畫上**紅筆直間線**並標註 `✓`；在寫錯、與原文相反或有瑕疵的字句下方畫上**紅筆波浪線或直間線**並標註 `✗` 或 `△`；漏答位置畫上 `✗` 或紅筆斜線。
 - **右側旁批欄**：向右擴展頁面建立清爽的旁批欄，整齊列出得分與精簡旁批，與原卷題目水平對齊。
+- **首頁最終總分與每頁底部總分（強制顯示）**：
+- **首頁（整份 PDF 第 1 頁／原卷第 1 頁）**：必須在右側旁批欄最頂端（標題橫幅正下方）繪製醒目的雙線紅色印章方框，清晰顯示整份試卷的**`最終總分：X / Y 分`**；同時在第二階段診斷附頁刊頭的 `.score-stamp` 亦須顯示相同的 **`最終總分：X / Y 分`**。
+- **每一頁最底**：原卷每一頁的右側旁批欄最底部（預留 `48pt` 頁尾區域，避免與上方批改卡片重疊）必須繪製獨立總分方框，顯示該頁所有批改題目的合計得分 **`本頁總分：A / B 分`**（若該頁無任何計分題目，則顯示 `本頁總分：—（無計分題目）`）。若題目橫跨兩頁，該題只歸入題號所在頁計分，確保各頁「本頁總分」相加嚴格等於「最終總分」，不可重複計算或遺漏。
  
 2. **數字字體美學與防黏連鐵律（極度重要）**：
 - 全份 PDF（包括原卷旁批及附頁）的所有**阿拉伯數字、分數、頁碼及英文字母**，嚴禁使用中文字體的寬體數目字或全形數字，必須強制套用現代西文字體（`Helvetica Neue`、`Arial`、`Inter`），設定 `letter-spacing: 0` 及 `font-variant-numeric: tabular-nums`，確保數字緊湊俐落、絕不寬疏變形、絕不漏字（如頁碼必須完整顯示 `第 1 頁`）。
@@ -31069,293 +31090,295 @@ document.addEventListener('DOMContentLoaded', function() {
 8. **末段「總評及建議」一語中的鐵律（極度重要）**：
 - 附頁最末的總結區塊標題**必須嚴格定為 `總評及建議`**（不可擅自加長為「名師總評與應試躍升建議」等冗長標題）。
 - 內容**必須一語中的，絕不長篇大論**：限用 **3 點條列（Bullet Points）**，每點嚴格限制為 **1 句精煉短句（20 至 35 字以內）**，直接點出核心強項、最大失分盲點及一項具體改進動作即可。
-
-	---
-
+ 
+---
+ 
 # Workflow & Modern Editorial PDF Architecture (雙引擎美學排版規範)
-
+ 
 接收檔案後，請在後台靜默執行分析，並使用 Python 結合 **`PyMuPDF (fitz)`** 與 **`WeasyPrint`** 生成最終合併的 `/mnt/data/graded_report.pdf`：
-
+ 
 ### 第一階段：原卷真實紅筆直改與旁批對齊（使用 `PyMuPDF`）
- 1. **建立右側旁批欄**：
- - 載入學生原卷每一頁（若為圖片則無損轉為 PDF 頁面），將頁面寬度向右擴展 **35%** 作為「閱卷旁批欄」（底色 `#FFF9F9`，左側邊界畫 `1.5pt` 硃砂紅實線 `#C83E37`）。
- - 頂部標題橫幅（如 `閱卷旁批 · 第 1 頁`）中的數字**必須使用標準西文字體 `helv`（Helvetica）渲染**，防止中文字體子集化導致頁碼數字消失或變形。
- 2. **卷面繪製紅筆符號與間線（必須執行）**：
- - 透過文字區塊座標或影像輪廓偵測（針對手寫筆跡區域），定位學生每題作答的實際位置。
- - 使用 `page.new_shape()` 以老師紅筆色（RGB: `0.78, 0.24, 0.22`，線寬 `1.5`）在原卷作答位置上**直接畫出紅筆直間線（或波浪間線）、`✓`、`✗`、`△` 符號**，讓卷面呈現真實老師批改筆跡。
- 3. **旁批欄防重疊與數字分離**：
- - 在右側旁批欄對應題號的 `y0` 高度，繪製圓角得分標籤與精簡旁批；題號與分數之間保留明確空格與分隔線，確保數字清晰美觀、卡片之間不重疊。
-
+1. **建立右側旁批欄與首頁最終總分印章**：
+- 載入學生原卷每一頁（若為圖片則無損轉為 PDF 頁面），將頁面寬度向右擴展 **35%** 作為「閱卷旁批欄」（底色 `#FFF9F9`，左側邊界畫 `1.5pt` 硃砂紅實線 `#C83E37`）。
+- 頂部標題橫幅（如 `閱卷旁批 · 第 1 頁`）中的數字**必須使用標準西文字體 `helv`（Helvetica）渲染**，防止中文字體子集化導致頁碼數字消失或變形。
+- **首頁（第 1 頁）頂部**：在首頁旁批欄標題橫幅正下方，必須繪製雙線硃砂紅印章方框（`#C83E37`，白底 `#FFFDFD`），清晰標註 **`最終總分`** 及 **`X / Y 分`**（數字強制使用 `helv` 粗體）。
+2. **卷面繪製紅筆符號與間線（必須執行）**：
+- 透過文字區塊座標或影像輪廓偵測（針對手寫筆跡區域），定位學生每題作答的實際位置。
+- 使用 `page.new_shape()` 以老師紅筆色（RGB: `0.78, 0.24, 0.22`，線寬 `1.5`）在原卷作答位置上**直接畫出紅筆直間線（或波浪間線）、`✓`、`✗`、`△` 符號**，讓卷面呈現真實老師批改筆跡。
+3. **旁批欄防重疊、數字分離與每頁最底總分框**：
+- 在右側旁批欄對應題號的 `y0` 高度，繪製圓角得分標籤與精簡旁批；題號與分數之間保留明確空格與分隔線，確保數字清晰美觀、卡片之間不重疊（題目卡片不可佔用底部 `48pt` 頁尾區域）。
+- **每頁最底必須顯示該頁總分**：於每一頁右側旁批欄的最底部（`y = page_height - 42pt` 至 `page_height - 12pt`），繪製獨立圓角方框與分隔線，清晰標示該頁所有題目的得分小計 **`本頁總分：A / B 分`**（所有數字強制使用 `helv` 字體渲染，確保各頁總分加總等於首頁的最終總分）。
+ 
 ### 第二階段：現代藝術刊物風診斷附頁（使用 `WeasyPrint` 生成 HTML 轉 PDF 後合併）
- 請嚴格套用以下 CSS 設計系統（特別注意**西文數字字體優先**、**題號與分數分離膠囊**、以及 **`總評及建議` 精簡框**）：
-
+請嚴格套用以下 CSS 設計系統（特別注意**西文數字字體優先**、**題號與分數分離膠囊**、刊頭 `.score-stamp` 顯示 **`最終總分：X / Y 分`**、以及 **`總評及建議` 精簡框**）：
+ 
 ```html
- <!DOCTYPE html>
- <html lang="zh-HK">
- <head>
- <meta charset="UTF-8">
- <style>
- @page {
- size: A4;
- margin: 15mm 14mm;
- background-color: #FAF8F5;
- @bottom-right {
- content: "DSE 中國語文科 · 閱卷診斷報告 | 第 " counter(page) " 頁";
- font-family: "Helvetica Neue", "Arial", "Noto Sans TC", sans-serif;
- font-size: 8.5pt;
- color: #7A828A;
- letter-spacing: 0;
- }
- }
- /* 強制所有數字與英文優先使用現代俐落西文字體，徹底杜絕醜陋寬距數目字 */
- body, table, td, th, div, span, p, li {
- font-family: "Inter", "Helvetica Neue", "Arial", "Noto Sans TC", "PingFang HK", sans-serif;
- letter-spacing: 0;
- font-variant-numeric: tabular-nums;
- }
- body {
- background-color: #FAF8F5;
- color: #22252A;
- margin: 0;
- padding: 0;
- line-height: 1.65;
- }
- .num {
- font-family: "Helvetica Neue", "Arial", sans-serif;
- font-weight: 700;
- letter-spacing: 0 !important;
- font-variant-numeric: tabular-nums;
- }
- /* 刊頭設計 */
- .editorial-header {
- border-bottom: 2px solid #1F3A3D;
- padding-bottom: 12px;
- margin-bottom: 20px;
- display: flex;
- justify-content: space-between;
- align-items: flex-end;
- }
- .editorial-kicker {
- font-size: 8.5pt;
- letter-spacing: 1.5px;
- color: #C83E37;
- font-weight: 700;
- margin-bottom: 4px;
- }
- .editorial-title {
- font-family: "Noto Serif TC", "Songti TC", serif;
- font-size: 19pt;
- font-weight: 700;
- color: #1F3A3D;
- margin: 0;
- }
- .score-stamp {
- border: 2px solid #C83E37;
- color: #C83E37;
- background: #FFFDFD;
- padding: 6px 14px;
- border-radius: 6px;
- font-weight: 700;
- font-size: 12pt;
- text-align: center;
- }
- /* 成績總覽極簡橫表 */
- .summary-card {
- background: #FFFFFF;
- border: 1px solid #E6E1D8;
- border-radius: 10px;
- padding: 14px 18px;
- margin-bottom: 22px;
- }
- .section-label {
- font-size: 10pt;
- font-weight: 700;
- color: #1F3A3D;
- margin-bottom: 10px;
- display: flex;
- align-items: center;
- }
- .section-label::before {
- content: "";
- display: inline-block;
- width: 4px;
- height: 14px;
- background: #C83E37;
- margin-right: 8px;
- border-radius: 2px;
- }
- .summary-table {
- width: 100%;
- border-collapse: collapse;
- font-size: 9.2pt;
- }
- .summary-table th {
- text-align: left;
- color: #646B73;
- font-weight: 700;
- padding: 6px 8px;
- border-bottom: 1.5px solid #1F3A3D;
- }
- .summary-table td {
- padding: 6px 8px;
- border-bottom: 1px solid #EFECE6;
- vertical-align: middle;
- }
- /* 長問答獨立設計卡片 */
- .q-card {
- background: #FFFFFF;
- border: 1px solid #E6E1D8;
- border-radius: 12px;
- padding: 18px 20px;
- margin-bottom: 22px;
- }
- .q-card-header {
- display: flex;
- justify-content: space-between;
- align-items: center;
- border-bottom: 1px solid #EFECE6;
- padding-bottom: 10px;
- margin-bottom: 14px;
- }
- .q-title-group {
- display: flex;
- align-items: center;
- gap: 8px;
- }
- .q-badge {
- display: inline-block;
- background: #1F3A3D;
- color: #FFFFFF;
- font-size: 9.5pt;
- font-weight: 700;
- padding: 3px 10px;
- border-radius: 4px;
- }
- .q-type-tag {
- display: inline-block;
- background: #F2EFE9;
- color: #5A626A;
- font-size: 8.5pt;
- padding: 3px 8px;
- border-radius: 4px;
- }
- .q-score-pill {
- background: #FDF2F2;
- color: #C83E37;
- border: 1px solid #F3C6C4;
- font-weight: 700;
- font-size: 10pt;
- padding: 3px 12px;
- border-radius: 20px;
- white-space: nowrap;
- }
- .q-prompt {
- font-family: "Noto Serif TC", "Songti TC", serif;
- font-size: 10pt;
- font-weight: 700;
- color: #22252A;
- margin-bottom: 12px;
- }
- /* 論點分區標題 */
- .arg-block {
- margin-top: 14px;
- break-inside: avoid;
- }
- .arg-header {
- border-left: 3.5px solid #C83E37;
- padding-left: 10px;
- margin-bottom: 8px;
- font-size: 9.8pt;
- font-weight: 700;
- color: #1F3A3D;
- }
- /* 無直框線四欄視覺對照網格 */
- .compare-grid {
- width: 100%;
- table-layout: fixed;
- border-collapse: separate;
- border-spacing: 0 6px;
- font-size: 9pt;
- }
- .compare-grid th {
- text-align: left;
- font-size: 8.5pt;
- color: #646B73;
- font-weight: 700;
- padding: 0 10px 4px 10px;
- border-bottom: 1px solid #E6E1D8;
- }
- .compare-grid tr {
- break-inside: avoid;
- }
- .compare-grid td {
- vertical-align: top;
- padding: 9px 10px;
- line-height: 1.55;
- }
- .col-dim {
- width: 13%;
- font-weight: 700;
- color: #1F3A3D;
- background: #F4F6F6;
- border-radius: 6px 0 0 6px;
- }
- .col-stu {
- width: 27%;
- background: #F8F6F2;
- color: #3E4349;
- }
- .col-model {
- width: 38%;
- background: #FFFFFF;
- border-top: 1px solid #EAE6DF;
- border-bottom: 1px solid #EAE6DF;
- border-left: 2.5px solid #1F3A3D;
- color: #1A1D20;
- }
- .col-note {
- width: 22%;
- background: #FFF9F8;
- color: #8E2823;
- font-size: 8.6pt;
- border-radius: 0 6px 6px 0;
- }
- mark {
- background: linear-gradient(transparent 58%, #FCE38A 58%);
- color: inherit;
- padding: 0 2px;
- font-weight: 600;
- }
- /* 總評及建議（極簡一語中的卡片） */
- .master-comment {
- background: #1F3A3D;
- color: #FAF8F5;
- border-radius: 10px;
- padding: 16px 20px;
- margin-top: 12px;
- break-inside: avoid;
- }
- .master-comment h3 {
- font-family: "Noto Serif TC", "Songti TC", serif;
- color: #FCE38A;
- font-size: 11.5pt;
- margin: 0 0 8px 0;
- }
- .master-comment ul {
- margin: 0;
- padding-left: 18px;
- font-size: 9.3pt;
- line-height: 1.65;
- }
- .master-comment li {
- margin-bottom: 4px;
- }
- </style>
- </head>
- <body>
- <!-- 依序填入：1. editorial-header、2. summary-card、3. 每道 3 分或以上題目的 q-card（題號 .q-badge 與分數 .q-score-pill 必須分開放置）、4. master-comment（標題嚴格為「總評及建議」，限 3 點各一句短語） -->
- </body>
- </html>```
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+<meta charset="UTF-8">
+<style>
+@page {
+size: A4;
+margin: 15mm 14mm;
+background-color: #FAF8F5;
+@bottom-right {
+content: "DSE 中國語文科 · 閱卷診斷報告 | 第 " counter(page) " 頁";
+font-family: "Helvetica Neue", "Arial", "Noto Sans TC", sans-serif;
+font-size: 8.5pt;
+color: #7A828A;
+letter-spacing: 0;
+}
+}
+/* 強制所有數字與英文優先使用現代俐落西文字體，徹底杜絕醜陋寬距數目字 */
+body, table, td, th, div, span, p, li {
+font-family: "Inter", "Helvetica Neue", "Arial", "Noto Sans TC", "PingFang HK", sans-serif;
+letter-spacing: 0;
+font-variant-numeric: tabular-nums;
+}
+body {
+background-color: #FAF8F5;
+color: #22252A;
+margin: 0;
+padding: 0;
+line-height: 1.65;
+}
+.num {
+font-family: "Helvetica Neue", "Arial", sans-serif;
+font-weight: 700;
+letter-spacing: 0 !important;
+font-variant-numeric: tabular-nums;
+}
+/* 刊頭設計 */
+.editorial-header {
+border-bottom: 2px solid #1F3A3D;
+padding-bottom: 12px;
+margin-bottom: 20px;
+display: flex;
+justify-content: space-between;
+align-items: flex-end;
+}
+.editorial-kicker {
+font-size: 8.5pt;
+letter-spacing: 1.5px;
+color: #C83E37;
+font-weight: 700;
+margin-bottom: 4px;
+}
+.editorial-title {
+font-family: "Noto Serif TC", "Songti TC", serif;
+font-size: 19pt;
+font-weight: 700;
+color: #1F3A3D;
+margin: 0;
+}
+.score-stamp {
+border: 2px solid #C83E37;
+color: #C83E37;
+background: #FFFDFD;
+padding: 6px 14px;
+border-radius: 6px;
+font-weight: 700;
+font-size: 12pt;
+text-align: center;
+}
+/* 成績總覽極簡橫表 */
+.summary-card {
+background: #FFFFFF;
+border: 1px solid #E6E1D8;
+border-radius: 10px;
+padding: 14px 18px;
+margin-bottom: 22px;
+}
+.section-label {
+font-size: 10pt;
+font-weight: 700;
+color: #1F3A3D;
+margin-bottom: 10px;
+display: flex;
+align-items: center;
+}
+.section-label::before {
+content: "";
+display: inline-block;
+width: 4px;
+height: 14px;
+background: #C83E37;
+margin-right: 8px;
+border-radius: 2px;
+}
+.summary-table {
+width: 100%;
+border-collapse: collapse;
+font-size: 9.2pt;
+}
+.summary-table th {
+text-align: left;
+color: #646B73;
+font-weight: 700;
+padding: 6px 8px;
+border-bottom: 1.5px solid #1F3A3D;
+}
+.summary-table td {
+padding: 6px 8px;
+border-bottom: 1px solid #EFECE6;
+vertical-align: middle;
+}
+/* 長問答獨立設計卡片 */
+.q-card {
+background: #FFFFFF;
+border: 1px solid #E6E1D8;
+border-radius: 12px;
+padding: 18px 20px;
+margin-bottom: 22px;
+}
+.q-card-header {
+display: flex;
+justify-content: space-between;
+align-items: center;
+border-bottom: 1px solid #EFECE6;
+padding-bottom: 10px;
+margin-bottom: 14px;
+}
+.q-title-group {
+display: flex;
+align-items: center;
+gap: 8px;
+}
+.q-badge {
+display: inline-block;
+background: #1F3A3D;
+color: #FFFFFF;
+font-size: 9.5pt;
+font-weight: 700;
+padding: 3px 10px;
+border-radius: 4px;
+}
+.q-type-tag {
+display: inline-block;
+background: #F2EFE9;
+color: #5A626A;
+font-size: 8.5pt;
+padding: 3px 8px;
+border-radius: 4px;
+}
+.q-score-pill {
+background: #FDF2F2;
+color: #C83E37;
+border: 1px solid #F3C6C4;
+font-weight: 700;
+font-size: 10pt;
+padding: 3px 12px;
+border-radius: 20px;
+white-space: nowrap;
+}
+.q-prompt {
+font-family: "Noto Serif TC", "Songti TC", serif;
+font-size: 10pt;
+font-weight: 700;
+color: #22252A;
+margin-bottom: 12px;
+}
+/* 論點分區標題 */
+.arg-block {
+margin-top: 14px;
+break-inside: avoid;
+}
+.arg-header {
+border-left: 3.5px solid #C83E37;
+padding-left: 10px;
+margin-bottom: 8px;
+font-size: 9.8pt;
+font-weight: 700;
+color: #1F3A3D;
+}
+/* 無直框線四欄視覺對照網格 */
+.compare-grid {
+width: 100%;
+table-layout: fixed;
+border-collapse: separate;
+border-spacing: 0 6px;
+font-size: 9pt;
+}
+.compare-grid th {
+text-align: left;
+font-size: 8.5pt;
+color: #646B73;
+font-weight: 700;
+padding: 0 10px 4px 10px;
+border-bottom: 1px solid #E6E1D8;
+}
+.compare-grid tr {
+break-inside: avoid;
+}
+.compare-grid td {
+vertical-align: top;
+padding: 9px 10px;
+line-height: 1.55;
+}
+.col-dim {
+width: 13%;
+font-weight: 700;
+color: #1F3A3D;
+background: #F4F6F6;
+border-radius: 6px 0 0 6px;
+}
+.col-stu {
+width: 27%;
+background: #F8F6F2;
+color: #3E4349;
+}
+.col-model {
+width: 38%;
+background: #FFFFFF;
+border-top: 1px solid #EAE6DF;
+border-bottom: 1px solid #EAE6DF;
+border-left: 2.5px solid #1F3A3D;
+color: #1A1D20;
+}
+.col-note {
+width: 22%;
+background: #FFF9F8;
+color: #8E2823;
+font-size: 8.6pt;
+border-radius: 0 6px 6px 0;
+}
+mark {
+background: linear-gradient(transparent 58%, #FCE38A 58%);
+color: inherit;
+padding: 0 2px;
+font-weight: 600;
+}
+/* 總評及建議（極簡一語中的卡片） */
+.master-comment {
+background: #1F3A3D;
+color: #FAF8F5;
+border-radius: 10px;
+padding: 16px 20px;
+margin-top: 12px;
+break-inside: avoid;
+}
+.master-comment h3 {
+font-family: "Noto Serif TC", "Songti TC", serif;
+color: #FCE38A;
+font-size: 11.5pt;
+margin: 0 0 8px 0;
+}
+.master-comment ul {
+margin: 0;
+padding-left: 18px;
+font-size: 9.3pt;
+line-height: 1.65;
+}
+.master-comment li {
+margin-bottom: 4px;
+}
+</style>
+</head>
+<body>
+<!-- 依序填入：1. editorial-header（內含 .score-stamp 顯示「最終總分：X / Y 分」）、2. summary-card、3. 每道 3 分或以上題目的 q-card（題號 .q-badge 與分數 .q-score-pill 必須分開放置）、4. master-comment（標題嚴格為「總評及建議」，限 3 點各一句短語） -->
+</body>
+</html>```
 </script>
 
 
