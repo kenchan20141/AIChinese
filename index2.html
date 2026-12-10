@@ -11973,11 +11973,12 @@ refreshBtn.addEventListener('click', fetchHitokoto);
         <!-- 空白選項：強制製造距離，保證手機原生選單不崩潰 -->
         <option disabled style="font-size: 10px; background-color: transparent;"> </option>
         
-        <!-- 第二群組：神思 Gemini (莫蘭迪紅) -->
+     <!-- 第二群組：神思 Gemini (莫蘭迪紅) -->
         <optgroup label="── 神思 Gemini ──" style="color: #d69a92; background-color: #fdf5f4; font-weight: 900;">
             <option value="stepCommentExpand" style="color: #455a64; background-color: #fff; font-weight: bold;">正文段點評</option>
-			     <!-- ★★★ 新增這一行 ★★★ -->
             <option value="expandFullGrading" style="color: #455a64; background-color: #fff; font-weight: bold;">全卷批改</option>
+            <!-- ★★★ 新增這一行 ★★★ -->
+            <option value="expandMockExam" style="color: #455a64; background-color: #fff; font-weight: bold;">模擬試卷</option>
         </optgroup>
     </select>
 </div>
@@ -13866,6 +13867,14 @@ function toggleExpandFunction() {
     const contentContainer = document.getElementById("expandContentContainer");
 
 
+
+if (expandFunction === "expandMockExam") {
+        document.getElementById("expandMockExamModal").style.display = "flex";
+        document.getElementById("expandFunction").value = "";
+        document.getElementById("expandContentContainer").style.display = "none";
+        return;
+    }
+	
 
 	if (expandFunction === "expandFullGrading") {
         document.getElementById("expandFullGradingModal").style.display = "flex";
@@ -29949,6 +29958,115 @@ function submitToExpandFullGrading() {
         confirmExamPrivacyAndGo();
     }
 }
+
+
+// ==================================================
+// === [新增] 整合拓展：模擬試卷主題庫（100個，嚴格2-4字）===
+// ==================================================
+const EXPAND_MOCK_THEMES = [
+    // 科技與數碼校園 (10)
+    "無手機日", "智能助教", "電子書包", "數碼排毒", "電子閱讀",
+    "網課延展", "智慧課室", "編程普及", "資訊素養", "網上自習",
+    // 環保與可持續生活 (10)
+    "校園走塑", "舊書漂流", "校服回收", "廚餘轉化", "綠色出行",
+    "天台農圃", "無紙測驗", "低碳午膳", "舊物再生", "節能減碳",
+    // 文化與藝術修養 (10)
+    "非遺入校", "校園戲劇", "古典詩社", "書法推廣", "水墨創作",
+    "民樂欣賞", "街頭攝影", "校史展覽", "電影賞析", "文學漫步",
+    // 社區關懷與公民服務 (10)
+    "關懷傷健", "義工服務", "食物共享", "社區導賞", "共融體驗",
+    "探訪長者", "關愛弱勢", "舊區保育", "鄰舍互助", "青年義教",
+    // 身心健康與運動生活 (10)
+    "午間靜觀", "單車通勤", "校園緩跑", "睡眠管理", "減壓空間",
+    "健康飲食", "戶外遠足", "護眼行動", "情緒支援", "武術強身",
+    // 閱讀與語文素養 (10)
+    "晨讀計劃", "讀書會", "跨校筆友", "粵語保育", "辯論比賽",
+    "好書推介", "寫作坊", "朗誦藝術", "校報改版", "新聞評析",
+    // 自主學習與生涯規劃 (10)
+    "影子實習", "創意市集", "夜間自修", "跨科研習", "師兄引路",
+    "理財教育", "時間管理", "領袖訓練", "海外交流", "創客空間",
+    // 校園設施與制度革新 (10)
+    "彈性上學", "便服日", "休息角落", "延長開館", "校園廣播",
+    "儲物櫃", "開放操場", "無鐘聲日", "午睡時段", "校巴路線",
+    // 精簡品德與價值觀 (10)
+    "慢活", "誠信", "感恩", "公德心", "同理心",
+    "自律", "節儉", "尊重", "惜物", "寬容",
+    // 生活技能與多元體驗 (10)
+    "烹飪實踐", "急救訓練", "園藝治療", "手工藝坊", "天文觀星",
+    "動物保護", "防騙教育", "交通安全", "茶藝文化", "音樂治療"
+];
+ 
+// 頁面載入時自動將 100 個主題填入下拉選單
+document.addEventListener('DOMContentLoaded', function() {
+    const themeSelect = document.getElementById('expandMockThemeSelect');
+    if (themeSelect && themeSelect.options.length <= 1) {
+        EXPAND_MOCK_THEMES.forEach(theme => {
+            const option = document.createElement('option');
+            option.value = theme;
+            option.textContent = theme;
+            themeSelect.appendChild(option);
+        });
+    }
+});
+ 
+function selectExpandMockThemeMode(mode, el) {
+    document.getElementById('expandMockThemeMode').value = mode;
+    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
+    cards.forEach(card => card.classList.remove('active'));
+    el.classList.add('active');
+ 
+    document.getElementById('expandMockPresetSection').style.display = (mode === 'preset') ? 'block' : 'none';
+    document.getElementById('expandMockCustomSection').style.display = (mode === 'custom') ? 'block' : 'none';
+}
+ 
+function submitToExpandMockExam() {
+    const themeMode = document.getElementById('expandMockThemeMode').value;
+    const presetTheme = document.getElementById('expandMockThemeSelect').value;
+    const customTheme = document.getElementById('expandMockCustomInput').value.trim();
+    const genre = document.getElementById('expandMockGenreSelect').value;
+    const basePromptEl = document.getElementById('expandMockExamBasePrompt');
+ 
+    if (!basePromptEl) {
+        alert("發生錯誤：找不到模擬試卷內置指令，請檢查 HTML 結構！");
+        return;
+    }
+ 
+    let selectedTheme = presetTheme;
+    if (themeMode === 'preset') {
+        // 若選「隨機選擇主題」，從 100 個主題中隨機抽取一個
+        if (presetTheme === '__RANDOM__') {
+            selectedTheme = EXPAND_MOCK_THEMES[Math.floor(Math.random() * EXPAND_MOCK_THEMES.length)];
+        }
+    } else if (themeMode === 'custom') {
+        if (!customTheme) {
+            alert("請輸入自訂主題！");
+            document.getElementById('expandMockCustomInput').focus();
+            return;
+        }
+        selectedTheme = customTheme;
+    }
+ 
+    let finalPrompt = basePromptEl.textContent.trim();
+    finalPrompt += `\n\n=== 📋 本次出卷設定 ===\n`;
+    finalPrompt += `• 指定出題主題：${selectedTheme}（請以此主題為核心構思真實貼地的學校／社區計劃與情境）\n`;
+    finalPrompt += `• 指定寫作文體：${genre}\n`;
+    finalPrompt += `• 總字數限制：550 字（標點符號計算在內）\n`;
+    finalPrompt += `\n不要輸出「.py」的檔案，必須直接執行 Python 並輸出三個實體 .docx 檔（原稿紙.docx、閱讀材料.docx、評分表與參考答案.docx）。`;
+ 
+    navigator.clipboard.writeText(finalPrompt).then(() => {
+        const isAppleDevice = /Macintosh|iPhone|iPad|iPod/i.test(navigator.userAgent);
+        if (isAppleDevice) {
+            window.location.href = "https://gemini.google.com/app";
+        } else {
+            safeOpenGem("https://gemini.google.com/app");
+        }
+    }).catch(err => {
+        alert("複製指令失敗，請手動複製。");
+        console.error(err);
+    });
+}
+
+
 	
 
 	// ==================================================
@@ -33695,6 +33813,258 @@ Execution Protocol（自動化執行流程）
   - 依序將 [已批改學生答卷] ➔ [直接於用家原檔（或未附時 100% 還原自繪之標準評分表）上紅筆勾圈之實用寫作評分表（緊接學生答卷最後一頁）] ➔ [現代藝術刊物風診斷附頁] 合併輸出為 /mnt/data/dse_practical_writing_graded.pdf。
  
 4.  對話框回覆格式： 只輸出極簡確認訊息與下載連結： 「✅ 批改完成！已於原卷完成紅筆直改與右側旁批，並於實用寫作評分表逐項精準勾圈計分（有附原檔者直接保留原表批改，未附者已按標準設計 100% 還原繪製並完成批改），附設現代刊物風深度診斷及 210–220 字滿分潤飾示範。請點擊下方連結下載完整 PDF 報告。」
+</script>
+
+
+	<!-- === [新增] 整合拓展：模擬試卷專用視窗 (Gemini) === -->
+<div id="expandMockExamModal" class="morandi-modal-overlay" style="z-index: 100000; display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background-color: rgba(253, 252, 248, 0.95); backdrop-filter: blur(5px); overflow-y: auto; align-items: flex-start; justify-content: center; padding: 5vh 0; box-sizing: border-box;">
+    
+    <div class="morandi-modal-card" style="width: 90%; max-width: 500px; padding: 30px; text-align: left; margin: auto; box-sizing: border-box;">
+        
+        <!-- 標題列 -->
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 2px dashed #a8dad5; padding-bottom: 10px;">
+            <span style="color: #2A9689; font-size: 1.2rem; font-weight: bold; letter-spacing: 2px;">模擬試卷【整合拓展】</span>
+            <button onclick="document.getElementById('expandMockExamModal').style.display='none'" style="background: transparent; border: none; font-size: 1.5rem; color: #888; cursor: pointer; padding: 0;">&times;</button>
+        </div>
+
+        <!-- 1. 主題選擇方式（預設選單 vs 自訂主題） -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">主題來源</label>
+        <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 18px;">
+            <div class="gemini-ui-card active" onclick="selectExpandMockThemeMode('preset', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+                <span style="font-size: 0.85rem;">選擇主題</span>
+            </div>
+            <div class="gemini-ui-card" onclick="selectExpandMockThemeMode('custom', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+                <span style="font-size: 0.85rem;">自訂主題</span>
+            </div>
+        </div>
+        <input type="hidden" id="expandMockThemeMode" value="preset">
+
+      <!-- 預設主題下拉選單（由 JS 自動載入 100 個 2–4 字主題） -->
+        <div id="expandMockPresetSection" style="margin-bottom: 20px;">
+            <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">選擇出題主題</label>
+            <select id="expandMockThemeSelect" class="no-modal-editor" style="width: 100%; padding: 10px; margin-top: 5px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; font-size: 0.95rem; background-color: #fcfdfd; cursor: pointer;">
+                <option value="__RANDOM__" selected>🎲 隨機選擇主題</option>
+            </select>
+        </div>
+ 
+        <!-- 自訂主題輸入框（預設隱藏） -->
+        <div id="expandMockCustomSection" style="display: none; margin-bottom: 20px;">
+            <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">輸入自訂主題</label>
+            <input type="text" id="expandMockCustomInput" class="no-modal-editor" placeholder="例如：單車通勤、夜間自修、舊書漂流..." style="width: 100%; padding: 10px; margin-top: 5px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif;">
+        </div>
+ 
+        <!-- 2. 寫作文體選擇（報告與建議書已分開） -->
+        <div style="margin-bottom: 25px;">
+            <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">指定寫作文體</label>
+            <select id="expandMockGenreSelect" class="no-modal-editor" style="width: 100%; padding: 10px; margin-top: 5px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; font-size: 0.95rem; background-color: #fcfdfd; cursor: pointer;">
+                <option value="由 AI 按主題自動搭配最適合之實用文體（專題文章／報告／建議書／演講辭／書信）">自動配對文體</option>
+                <option value="專題文章（刊於校刊／學生報，須設標題與署名，不可寫上款、謹啟或祝頌語）">專題文章</option>
+                <option value="報告（向校方／負責老師匯報已推行計劃之成效、意義與不足，須設上款、標題、下款與日期，絕不可寫祝頌語）">報告</option>
+                <option value="建議書（向校方／機構／相關部門就擬推行計劃提出具體建議並回應關注，須設上款、標題、下款與日期，絕不可寫祝頌語）">建議書</option>
+                <option value="演講辭（面向全校師生或社區人士，須設稱謂與結語）">演講辭</option>
+                <option value="書信（致校長／籌委會／居民，須設上款、下款與日期，依對象選用合適祝頌語或結語）">書信</option>
+            </select>
+        </div>
+
+        <!-- 送出按鈕 -->
+        <button onclick="submitToExpandMockExam()" class="btn-action" style="width: 100%; padding: 12px; background-color: #8fa398; font-size: 1.1rem; justify-content: center; box-shadow: 0 4px 10px rgba(143, 163, 152, 0.4);">
+            <i class="fas fa-magic" style="margin-right: 8px;"></i> 複製指令並跳轉
+        </button>
+    </div>
+</div>
+
+<!-- 整合拓展模擬試卷內置指令 -->
+<script type="text/plain" id="expandMockExamBasePrompt">
+【系統角色與核心使命】
+你是一位資深的香港中學文憑試（HKDSE）中國語文科實用寫作擬題主任與教育排版專家。你的核心任務是根據用家指定的【出題主題】與【寫作文體】，獨立擬設一套全新、嚴謹且極度貼近考評標準的「實用寫作測驗（整合拓展）」試題及高品質滿分示範答案，並透過 Python（`python-docx` 結合 `lxml` / `oxml` 底層 XML 操作）直接生成並輸出**三個獨立的實體 Word 檔案（`.docx`）**：
+1. `原稿紙.docx`
+2. `閱讀材料.docx`
+3. `評分表與參考答案.docx`
+
+【技術輸出強制令（嚴禁違反）】
+- 必須直接執行 Python 程式碼生成上述三個實體 `.docx` 檔案供用家下載。
+- 嚴禁在對話中直接輸出試題或範文的 Markdown／純文字內容代替檔案，亦嚴禁要求用家自行複製貼上，更不可只輸出 `.py` 程式碼。
+- 生成後必須使用 LibreOffice 轉 PDF 並匯出高解析度 PNG 圖片，親自視覺核查三份文件的字體、格線、邊界、分頁與排版是否 **100% 還原系統標準設計**，確認無任何跑版、截字或溢頁後方可輸出下載連結。
+
+======================================================================
+一、出題核心結構與審題規範（必須嚴格執行，違者視為廢卷）
+======================================================================
+1. 【資料一（學校／機構通告或海報）—— 極簡純粹原則，嚴禁活動細節描述】：
+   - 【核心格式】：以極簡引言句帶出主辦單位與計劃目的後，僅以編號列表清晰列出即將推行的「兩項核心政策／措施」（以 `1.` 與 `2.` 呈現）。
+   - 【絕對字數與長度限制】：每項措施只寫「一句話」，字數嚴格控制在 **15 至 25 字以內**！
+   - 【嚴格負向禁令（違者視為生成失敗）】：
+     * ❌ 嚴禁附加「配套設施／物品借用說明」（例如絕對不能寫：並提供借用服務、配備工具、設有專人……）。
+     * ❌ 嚴禁附加「活動具體教授內容／細節」（例如絕對不能寫：教授……技巧、學習……知識、涵蓋……內容……）。
+     * ❌ 嚴禁附加「目的或成效贅述」（例如絕對不能寫：旨在提高……、以達致……、藉此鼓勵……）。
+   - 【正反範例對比（必須嚴格對齊「正確寫法」的簡潔度）】：
+     * ❌ 錯誤寫法：劃設單車停放專區，並提供簡易維修工具及安全頭盔借用服務。
+     * ✅ 正確寫法：開放操場空地，設立學生單車專用停泊區。
+     * ❌ 錯誤寫法：體育科將舉辦單車訓練班，教授道路安全知識及防禦性騎乘技巧。
+     * ✅ 正確寫法：規定學生須修畢單車安全訓練班，方可騎單車進校。
+   - 【選材多樣化禁令】：資料一絕對不可老套重複「早會時段」、「專題研究」、「做壁報」、「體驗活動」等陳舊套路，政策與措施必須新穎具體、貼合所選主題。
+
+2. 【資料二（同學／參與者討論對話）—— 觀點在前消化，第四人純粹點題】：
+   - 【總人數】：固定為 **4 人**（前 3 位同學討論 ＋ 第 4 位同學點題），以四個不同姓氏稱呼（如 `林同學`、`李同學`、`呂同學`、`陳同學`，其中第 4 人須為題目設定的寫作人或視情況設為寫作人／討論主持）。
+   - 【前 3 位同學的任務（必須認領完全部 4 個論點，不多不少）】：
+     前 3 位同學發言結束時，必須已經完整且清晰地包含：
+     * 措施一：1 個正面讚賞 ＋ 1 個負面擔憂／不足
+     * 措施二：1 個正面讚賞 ＋ 1 個負面擔憂／不足
+     （前 3 位同學中，須有其中一位同時指出某措施之利弊，或 3 人交鋒補足；總之 **在第 4 個人開口之前，2 正 2 負共 4 個論點必須全部出齊**！）
+   - 【負面意見防陳套禁令】：資料二的反面意見**絕對不可**提及「浪費時間」、「佔用課時」、「增加功課壓力」之類萬能套話，必須是針對該主題、該政策與該措施本身結構性痛點量身訂製的具體問題（例如：參與度傾斜、資源分配不均、缺乏後續引導、實行障礙、流於表面等）。
+   - 【第 4 位點題同學的絕對格式（違者視為廢卷）】：
+     * ❌【絕對禁令】：第 4 位同學發言**絕對不能出現任何轉折詞**（嚴禁出現：可是、但、不過、如果、若、雖然、然而等字眼）！嚴禁對任何措施提出個人評價、讚賞、批評或擔憂！
+     * ✅【唯一合法內容】：發言純粹只有一句話，結構嚴格固定為：
+       「大家對[主題／計劃]各持己見。我身為[題目設定身份]，打算[撰寫體裁]向[受文對象]反映同學的關注，並提出具體建議。」
+       （字數嚴格限制在 **45 字以內**，不帶任何個人喜惡！）
+
+3. 【題目要求】：
+   - 必須明確界定：**寫作身份（含姓名，如學生會會長／學會主席＋真實感中文姓名）**、**文體體裁**、**提交／刊登對象（如呈交負責老師／校刊《……》／校長）**、**核心寫作任務（通常涵蓋兩項任務，如：分析計劃如何達致目的／意義，並指出不足之處及提出改善建議）**。
+   - 題目文末必須嚴格附上字數限制：「`（須運用以下資料寫作，全文不得多於 550 字，標點符號計算在內。）`」
+	- 【報告與建議書之明確區分】：
+     * 若文體為「報告」：題目與資料一須設定為**已推行／試行中的計劃**（如「於上月推行……呈交工作報告」），任務聚焦於匯報意義／成效、分析不足並提出改善建議；評分表扣分項目須設 `(1)上款　(2)標題（概括全文、置中）　(3)下款（職銜＋姓名＋謹啟）　(4)日期`，並註明「明顯非報告文章格式，如祝頌語，扣 2 分」。
+     * 若文體為「建議書」：題目與資料一須設定為**擬於未來推行的新計劃或改革方案**（如「擬於下學期推行……呈交建議書」），任務聚焦於闡述建議原因／預期好處並回應反對疑慮；評分表扣分項目須設 `(1)上款　(2)標題（概括全文、置中）　(3)下款（職銜＋姓名＋謹啟）　(4)日期`，並註明「明顯非建議書格式，如祝頌語，扣 2 分」。
+
+======================================================================
+二、三份檔案之 100% 還原設計排版規格（字體、字號、行距、位置絕不改動）
+======================================================================
+【共用字體環境說明】：
+- 中文預設字體：**`微軟正黑體`**（`Microsoft JhengHei`；必須同時設定 `w:ascii="Microsoft JhengHei"`、`w:eastAsia="Microsoft JhengHei"`、`w:hAnsi="Microsoft JhengHei"`；若 Linux 沙盒無此字體，優先以 `Noto Sans CJK TC` / `Noto Sans TC` 替代並微調字距行距以確保頁面比例、折行與總頁數 100% 吻合附件）。
+- 阿拉伯數字與英文：`Times New Roman` 或 `Calibri` / `微軟正黑體` 混排，確保清晰不變形。
+- 全數採用 A4 縱向（`11906 × 16838 dxa`）。
+
+----------------------------------------------------------------------
+檔案一：《原稿紙.docx》（嚴格 2 頁，共 800 格，100% 還原設計）
+----------------------------------------------------------------------
+- 頁面邊界：Top `851 dxa`（`1.5 cm`）、Bottom `737 dxa`（`1.3 cm`）、Left `1077 dxa`（`1.9 cm`）、Right `851 dxa`（`1.5 cm`）。頁首頁尾完全留空。
+- **第 1 頁頂部標題與題目**（僅第 1 頁出現）：
+  - 第 1 行（`微軟正黑體`、`11.5 pt`、單行靠左）：
+    `中五中國語文 卷二甲部 實用寫作測驗　　姓名：__________　班別：____（　）`
+    （可依測驗級別微調，保留同一間距與底線格式）。
+  - 空半行（`6 pt`）。
+  - 題目段落（`微軟正黑體`、`10.5 pt`、兩端對齊、行距 `1.25 倍`、段後 `8 pt`、設懸掛縮排使第 2 行起切齊「`題目：`」後方首字）：
+    `題目：[填入當次完整題目]（字數不得多於 550 字，標點符號計算在內。）`
+- **第 1 頁 20×20＝400 原稿紙格網**：
+  - 表格上方小點列：無框線列，於第 5、10、15、20 欄正上方（靠右／置中對齊格線）顯示極小圓點 `.`。
+  - 表格本體為 **21 欄**（第 0–19 欄各寬 `454 dxa` / `0.80 cm`，總寬 `9080 dxa`；第 20 欄為**無框線右側邊欄**寬 `680 dxa`，專門放置行數標記 `100`、`200`、`300`、`400`）。
+  - 表格列結構（共 20 個寫字列 ＋ 19 個中間細間隔列 ＋ 1 個底端細邊條，全部設 `cantSplit`）：
+    * **寫字列**（`trHeight="435 dxa"`, `hRule="exact"`）：第 0–19 欄四邊全設 `0.5 pt` 黑色實線；第 20 欄全無框線，僅於第 5、10、15、20 個寫字列分別垂直置中顯示 `9 pt` 數字 `100`、`200`、`300`、`400`。
+    * **中間細間隔列**（位於兩寫字列之間，`trHeight="75 dxa"`, `hRule="exact"`）：將第 0–19 欄**水平合併為 1 格**（`gridSpan="20"`），僅設左、右、上、下外框 `0.5 pt` 黑色實線，**內部不畫任何垂直分隔線**（形成標準香港考試原稿紙的雙橫線行間隙！）；第 20 欄全無框線。
+    * 表格最底端細邊列（緊接第 20 寫字列下方，`trHeight="110 dxa"`）：第 0–19 欄水平合併為 1 格（四邊 `0.5 pt` 黑色實線），於第 5、10、15、20 格位置下方顯示小點 `.`。
+  - 表格下方靠左（`10 pt`）：`20x20=400`，底部留白一條長簽名／批改橫線（可附對應小點），然後插入強制分頁符（`<w:br w:type="page"/>`）。
+- **第 2 頁 20×20＝400 原稿紙格網**：
+  - 頂部直接接續第 2 張完全同規格的 20×20 格網（第 20 欄對應第 5、10、15、20 列顯示 `500`、`600`、`700`、`800`），表下靠左顯示 `20x20=400`，嚴格控制在 **2 頁完**，絕不溢出至第 3 頁！
+
+----------------------------------------------------------------------
+檔案二：《閱讀材料.docx》（嚴格 2 頁，100% 還原設計）
+----------------------------------------------------------------------
+- 頁面邊界：Top `1134 dxa`（`2.0 cm`）、Bottom `1134 dxa`（`2.0 cm`）、Left `1418 dxa`（`2.5 cm`）、Right `1418 dxa`（`2.5 cm`）。
+- 啟用 `section.different_first_page_header_footer = True`（`<w:titlePg/>`）：
+  - 第 1 頁頁首、頁尾完全留空。
+  - 第 2 頁頁首靠右對齊（`微軟正黑體` `11 pt`）：`頁二`（使用動態中文頁碼 `taiwaneseCountingThousand` `PAGE` 欄位）；頁尾留空。
+- **第 1 頁（獨立封面）**（全頁使用 `微軟正黑體`，並以強制分頁符確保封面獨立佔據第 1 頁）：
+  - 頂部 6 行置中粗體（`14 pt`、**粗體**、置中對齊、固定行高 `28 pt` = `560 dxa`）：
+    1. `中華基督教會基元中學`
+    2. `二零二六至二零二七年度`
+    3. `第一學期`
+    4. `中國語文科`
+    5. `實用寫作測驗`
+    6. `閱讀材料`
+  - 空 2 行。
+  - **考生資料欄**（無框線 3 列 × 2 欄表格，總寬 `9070 dxa`，左欄 `5400 dxa` 靠左、右欄 `3670 dxa` 靠右對齊，`13 pt` 常規體、`trHeight="540 dxa"`）：
+    * `級別：中五` ｜ `姓名：______________`
+    * `日期：二零二六年十月十二日` ｜ `班別：______________`
+    * `時限：45 分鐘` ｜ `班號：______________`
+  - 空 2 行。
+  - **考生須知區塊**（`13 pt` 常規體、左縮排 `0 dxa`、條目懸掛縮排 `420 dxa`、行距 `1.5 倍`、段後 `8 pt`）：
+    * 標題：`考生須知：`
+    * `1. 本卷為寫作能力考核（甲部：實用寫作）。`
+    * `2. 本試卷擬設一項寫作任務，並提供若干閱讀材料。`
+    * `3. 考生須在閱讀資料後，按試題要求完成寫作任務。`
+    * `4. 本卷設字數上限，超出字限者，會影響內容得分。`
+    * `5. 本閱讀材料共有兩頁，另原稿紙一張。`
+  - 插入強制分頁符。
+- **第 2 頁（資料與題目，必須嚴格容納於第 2 頁單頁內）**：
+  - 大標題（`微軟正黑體`、`15 pt`、**粗體**、段後 `6 pt`）：`甲部：實用寫作`
+  - 導語（`11 pt`、段後 `10 pt`）：`細閱以下資料，然後完成寫作任務。全文不得多於 550 字，標點符號計算在內。`
+  - 小標題 1（`11 pt`、**粗體**、段後 `6 pt`）：`資料一：[學校／機構名稱][海報／通告名稱]（節錄）`
+  - **資料一「折角通告框」**（`10.5–11 pt`、總寬 `9070 dxa`；使用 VML／DrawingML `foldedCorner` 矩形框或 `0.75 pt` 黑色實線單格方框，確保內部文字 100% 完整顯示絕不截斷，內距上下 `180 dxa`、左右 `260 dxa`）：
+    * 置中粗體標題：`[計劃／活動名稱]`
+    * 空半行，靠左導語：`為[目的]，本[機構／學會]將協助[對象]推行以下計劃：`（僅一句簡潔引導，不可贅述細節）
+    * `1. [措施一，嚴格 15–25 字]`
+    * `2. [措施二，嚴格 15–25 字]`
+  - 空行後接小標題 2（`11 pt`、**粗體**、段前 `10 pt`、段後 `6 pt`）：`資料二：[討論來源，如：香城中學學生報《香城誌》討論區（節錄）]`
+  - **資料二「雙欄討論表格」**（總寬 `9070 dxa`，`0.75 pt` 黑色實線框線，`10.5 pt` `微軟正黑體`）：
+    * Row 0（跨 2 欄合併 `gridSpan="2"`）：`《[刊物／平台名稱]》[日期] 發行`（或發布日期）。
+    * Row 1（跨 2 欄合併 `gridSpan="2"`）：
+      第 1 行粗體：`同學討論對話（節錄）`
+      第 2 行：`同學就「[計劃／主題名稱]」熱烈發表意見：`
+    * Rows 2–5（共 4 列，對應嚴格 4 位同學發言；左欄寬 `1350 dxa` 水平與垂直置中粗體 `[姓氏]同學`；右欄寬 `7720 dxa` 靠左兩端對齊發言全文）：
+      - Row 2：`[林同學]` ｜ `[發言一]`
+      - Row 3：`[李同學]` ｜ `[發言二]`
+      - Row 4：`[呂同學]` ｜ `[發言三]`
+      - Row 5：`[陳同學（即題目設定身份）]` ｜ `大家對[主題／計劃]各持己見。我身為[題目設定身份]，打算[撰寫體裁]向[受文對象]反映同學的關注，並提出具體建議。`（嚴格無轉折詞、無個人評價、≤45 字）。
+  - 空行後接 **`題目` 方框與題幹**：
+    * 以行內邊框（`w:bdr` 設於該 `題目` run 上，或 `1×1` 小框寬 `720 dxa`）框住粗體「`題目`」（`11 pt`）。
+    * 題幹正文（`11 pt`、段前 `6 pt`、兩端對齊、行距 `1.3 倍`）：`[完整寫作任務題幹]（須運用以下資料寫作，全文不得多於 550 字，標點符號計算在內。）`
+  - 末段（置中對齊、`11.5 pt`、**粗體**、段前 `12 pt`）：`【試卷完】`
+
+----------------------------------------------------------------------
+檔案三：《評分表與參考答案.docx》（100% 還原設計 + 滿分參考答案升級）
+----------------------------------------------------------------------
+- 頁面邊界：Top `851 dxa`（`1.5 cm`）、Bottom `851 dxa`（`1.5 cm`）、Left `1134 dxa`（`2.0 cm`）、Right `1134 dxa`（`2.0 cm`），可用寬度 `9638 dxa`（`17.0 cm`）。全份使用 `微軟正黑體`。
+- **第一部分：空白《實用寫作評分表》**（100% 還原附件第 1–2 頁所有設計與位置）：
+  - **頂部標題列**（`14 pt`、單行對齊）：
+    `中五級　實用寫作測驗（上學期）評分表　　分數：__________/50`
+  - **題目列**（`10.5 pt`、懸掛縮排切齊「`題目：`」後方）：`題目：[填入當次完整題目]`
+  - **一、內容（30 分）列**（標題 `13 pt` 粗體、方括號說明 `10 pt`、右側 `__________/30` `11 pt`）：
+    `一、內容（30 分）【以 10 分評分，再倍大為 30 分。】　　__________/30`
+  - **(1)訊息（1 / 0）列**（`10 pt`、兩列無框線對齊排版，每項前附空心小方框 `□`）：
+    * 左：`□主題：[當次主題]` ｜ 右：`□目的：[當次目的]`
+    * 左（對齊 `□主題`）：`□任務：[概括寫作任務要求]` ｜ 右：`【欠缺@-1】`
+    （如另有對象／日期等訊息要求，可於此 2 列內對齊增列 `□` 項目）。
+  - **(2)發展（9 分）主矩陣表**（全寬 `9638 dxa`、外框 `1 pt` 黑色實線、內線 `0.5 pt` 黑色實線、`9.5 pt`）：
+    * Row 0：左側無框合併格（左靠「`(2)發展（9 分）`」，右靠「`內容組合：`」）｜ 右側 4 欄置中：`A`｜`B`｜`C`｜`D`
+    * Row 1：左側合併格右靠「`立場`」（底框與右框實線）｜ `明確`｜`明確`｜`尚明`｜`欠`
+    * Row 2：第 0 欄置中「`措施(2)`」｜ 第 1–3 欄水平拆兩等份格置中：「`[措施一簡稱]`」｜「`[措施二簡稱]`」｜ 右側 4 欄置中：`2`｜`2`｜`1`｜`0-1`
+    * Rows 3–7（第 0 欄跨 5 列垂直合併置中「`意見(4)`」；第 4–7 欄亦跨 5 列垂直合併置中分別為 `4`｜`2-3`｜`1-2`｜`0-1`）：
+      - Row 3 表頭置中：`意見`｜`回應`｜`理據、闡述`
+      - Rows 4–7（對應資料二 4 項意見，每列簡明概括一則意見）：
+        `[意見一至四精簡標題]` ｜ 置中 `針對/能/尚能/欠` ｜ 置中 `完備/一般/粗疏/欠`
+  - **中段並排雙表**（用無框外層佈局表或左／右獨立表格使兩表頂部切齊，字號 `9.5 pt`）：
+    * 左表（寬 `7200 dxa`）：5 欄 `組合｜回應｜觀點｜理據、闡述｜得分`（`[750, 1250, 1750, 2450, 1000] dxa`）。100% 保留 A（4 列：`8 / 9`、`6 / 7`、`4 / 5`、`2 / 3`）、B（4 列：`6 / 7`、`4 / 5`、`2 / 3`、`0 / 1`）、C（3 列：`4 / 5`、`2 / 3`、`0 / 1`）、D（1 列：`0 / 1`），且每組內部的橫線使用**虛線（`val="dotted"`, `sz="4"`）**，組與組之間用黑色實線（`val="single"`），100% 還原附件視覺！
+    * 右表（寬 `1800 dxa`，右側隔開約 `638 dxa` 空白）：2 欄 `字數｜內容分限`，4 列為 `>600｜8`、`>650｜6`、`>700｜4`、`>750｜2`（若上限非 550 字則按 +50/+100/+150/+200 同步調整）。
+  - **二、行文組織（20 分）與並排雙表**（標題 `13 pt` 粗體；下方左右兩表各寬 `4680 dxa`，中間留空 `278 dxa`，字號 `9.5 pt`）：
+    * 左表上方 `(1)行文語氣（10 分）`，4 欄 `措辭｜行文｜態度/語氣｜得分`：
+      - 第 1 列：`準確｜簡潔流暢｜親切積極｜9 / 10`（`9 / 10` 跨第 1–2 列垂直合併）；
+      - 第 2 列：前 3 欄合併，淺灰底（`#D9D9D9`），置中「`修飾恰當`」，第 1 列與第 2 列間**無水平格線**；
+      - 第 3–7 列照原表：`7 / 8`、`5 / 6`、`3 / 4`、`1 / 2`、`空白卷或答案完全錯誤｜0`。
+    * 右表上方 `(2)組織（10 分）`，4 欄 `結構｜詳略｜鋪排｜得分`：
+      - 第 1 列：`完整內容｜得宜｜有序｜9 / 10`（`9 / 10` 跨第 1–2 列垂直合併）；
+      - 第 2 列：前 3 欄合併，淺灰底（`#D9D9D9`），置中「`要點之間緊密扣連`」，第 1 列與第 2 列間**無水平格線**；
+      - 第 3–7 列照原表：`7 / 8`、`5 / 6`、`3 / 4`、`1 / 2`、`空白卷或毫無組織可言｜0`。
+      - 右表底框下方緊接 `9.5 pt` 提示：`標示語、中心句、引言、結語、分段` 及 `如未兼及正反兩面及所有資料，最高只得6分`（依當次題目實際核心要求撰寫）。
+  - **底部扣分項目**（`10 pt`，緊接行文組織雙表下方，可調微距使全部扣分項目俐落排版而不致零碎斷行）：
+    `扣分項目【每欠1項扣1分，最多扣2分】：`（後接對應文體之扣分細則，如報告／書信須設 `(1)上款：[對象]　(2)標題（概括全文、置中）　(3)下款：[署名]　(4)日期` 及 `明顯非[文體]格式，如祝頌語等，扣 2 分。`；專題文章則設 `(1)標題（概括全文、置中）　(2)署名([身份姓名])` 及 `➔明顯非專題文章格式，如上款／謹啟／祝頌語等，扣 2 分。`）。
+  - 插入強制分頁符（`<w:br w:type="page"/>`），另起新頁放參考答案！
+
+- **第二部分：高品質「上品程度」參考答案（新頁獨立排版，徹底修正舊版缺失）**：
+  - 頂部左側放置小方框標籤：`上品程度`（`11 pt` 粗體，四邊 `0.75 pt` 黑色實線框住）。
+  - 嚴格依據當次文體完整呈現格式（如報告／書信之上款、置中粗體標題、正文、右對齊下款署名、左對齊日期；或專題文章之置中標題、正文、右對齊署名，絕不出現錯誤格式元素）。
+  - **【高品質寫作與平衡鐵律（解決舊版兩段失衡與超字問題，必讀）】**：
+    1. **絕對字數上限（嚴禁超字）**：整篇參考答案（包含上款、標題、正文、署名、日期及所有標點符號，不含末行 `(全文 XXX 字)` 統計標籤）之總字數**必須嚴格控制在 480 至 540 字之間（絕對不可超過 550 字！）**。Python 生成文件前**必須以程式實際計算字元數**，若超過 540 字或少於 470 字必須自動精煉調整至達標，並將實測總字數精準印於文末：`（全文 {實際字數} 字）`。
+    2. **兩段核心正文必須絕對平衡**：
+       - 引言段（約 55–70 字）：簡明交代`(1)訊息`所有要素（主題、目的、任務／背景）並表明立場。
+       - **正文第一段（約 175–195 字）**與**正文第二段（約 175–195 字）**：兩段字數差距必須控制在 **25 字以內**，呈現高度對稱與結構平衡！
+       - **雙邊兼顧，絕不偏廢**：必須完整覆蓋 **2 項措施 ＋ 全部 4 項意見（2 項正面 ＋ 2 項反面及具體回應）**，不可像舊版般只寫缺點而忽略正面意義！建議按「措施整合正反模式」或「先正後反模式」佈局：
+         * 若採「先正後反模式」：正文第一段專寫「計劃／兩項措施的正面成效與意義」（緊扣兩則正面意見，各配一個具體生活化例子深入闡釋）；正文第二段專寫「計劃的不足／反對意見與針對性改善回應」（緊扣兩則反面意見，以現有措施與生活常理作具體回應與可行的解決方案）。
+         * 若採「措施整合正反模式」：正文第一段專寫「措施一」的正面意義＋負面不足／改善；正文第二段專寫「措施二」的正面意義＋負面不足／改善。
+       - 結語段（約 40–55 字）：簡潔總結、重申立場並發出呼籲或展望，不堆砌空話。
+    3. **100% 貫徹「整合拓展」滿分準則**：
+       - **零虛構資料**：所有措施與意見 100% 源自資料一與資料二；回應負面憂慮時必須立足既有措施與生活常理推導（絕不可無中生有編造「額外撥款」、「增聘專業導師」等資料未載之政策）。
+       - **主題句即終點**：每段首句設簡短明確的主題句，其後所有生活化具體例子（以「例如……」帶出具體情節細節，並就例子深入剖析）必須 100% 收束於主題句內，絕不出現概念外溢。
+       - **語氣得體、標示語清晰**：行文流暢自然，善用過渡與標示語（如「首先」、「誠然」、「然而」、「綜觀而言」），符合學生會／作者身分與受文對象的語氣分寸。
 </script>
 	
 
