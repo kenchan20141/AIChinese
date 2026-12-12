@@ -9439,6 +9439,185 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         });
       };
 
+
+      // =====================================================
+      // 點擊拍攝對象輔助識別（1次貼上版：對焦框 + 局部文字/邊界防猶豫）
+      // =====================================================
+      document.head.insertAdjacentHTML('beforeend', `<style>
+        .tap-reticle {
+          position: absolute;
+          width: 56px;
+          height: 56px;
+          margin: -28px 0 0 -28px;
+          border: 2px solid var(--brass);
+          border-radius: 4px;
+          box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+          pointer-events: none;
+          z-index: 7;
+          opacity: 0;
+          will-change: transform, opacity;
+        }
+        .tap-reticle::before, .tap-reticle::after {
+          content: "";
+          position: absolute;
+          background: var(--brass);
+        }
+        .tap-reticle::before { top: 50%; left: 50%; width: 10px; height: 1.5px; margin: -0.75px 0 0 -5px; }
+        .tap-reticle::after  { top: 50%; left: 50%; width: 1.5px; height: 10px; margin: -5px 0 0 -0.75px; }
+        @keyframes tapReticleLock {
+          0%   { transform: scale(1.45); opacity: 0.95; }
+          35%  { transform: scale(0.92); opacity: 1; }
+          65%  { transform: scale(1.0); opacity: 0.95; }
+          100% { transform: scale(0.96); opacity: 0; }
+        }
+        .tap-reticle.active {
+          animation: tapReticleLock 0.85s cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
+        }
+      </style>`);
+
+      const _tapReticle = document.createElement('div');
+      _tapReticle.className = 'tap-reticle';
+      cameraStage.appendChild(_tapReticle);
+
+      const _tapProbeCanvas = document.createElement('canvas');
+      _tapProbeCanvas.width = 112;
+      _tapProbeCanvas.height = 112;
+      const _tapProbeCtx = _tapProbeCanvas.getContext('2d', { willReadFrequently: true });
+
+      let _tapLock = null;
+      let _tapReticleTimer = 0;
+      let _tapLastProbe = 0;
+      let _tapLocalHasText = false;
+
+      function probeTextAroundTap(nx, ny) {
+        if (video.readyState < 2 || video.videoWidth === 0) return false;
+        const { sx, sy, sw, sh } = getCameraA4CropRect();
+        if (!sw || !sh) return false;
+
+        const boxW = Math.max(40, Math.round(sw * 0.45));
+        const boxH = Math.max(40, Math.round(sh * 0.45));
+        const cx = sx + Math.round(nx * sw);
+        const cy = sy + Math.round(ny * sh);
+        const rx = clamp(cx - (boxW >> 1), sx, sx + sw - boxW);
+        const ry = clamp(cy - (boxH >> 1), sy, sy + sh - boxH);
+
+        _tapProbeCtx.drawImage(video, rx, ry, boxW, boxH, 0, 0, 112, 112);
+        const d = _tapProbeCtx.getImageData(0, 0, 112, 112).data;
+        const w = 112, h = 112, n = w * h;
+        const gray = new Uint8Array(n);
+        let sum = 0;
+        for (let i = 0, p = 0; i < n; i++, p += 4) {
+          const l = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
+          gray[i] = l;
+          sum += l;
+        }
+        const avg = sum / n;
+        const inkCut = Math.max(12, avg * 0.14);
+        let textRows = 0, textCols = 0, smoothPaper = 0;
+
+        for (let y = 4; y < h - 4; y++) {
+          const row = y * w;
+          let run = 0, rowRuns = 0;
+          for (let x = 4; x < w - 4; x++) {
+            const idx = row + x;
+            const local = (gray[idx - 3] + gray[idx + 3] + gray[idx - w * 3] + gray[idx + w * 3]) >> 2;
+            const isInk = (local - gray[idx] > inkCut) && gray[idx] < 215;
+            if (!isInk && gray[idx] > avg * 0.72) smoothPaper++;
+            if (isInk) run++;
+            else if (run > 0) { if (run <= 8) rowRuns++; run = 0; }
+          }
+          if (rowRuns >= 3) textRows++;
+        }
+        for (let x = 4; x < w - 4; x++) {
+          let run = 0, colRuns = 0;
+          for (let y = 4; y < h - 4; y++) {
+            const idx = y * w + x;
+            const local = (gray[idx - 3] + gray[idx + 3] + gray[idx - w * 3] + gray[idx + w * 3]) >> 2;
+            const isInk = (local - gray[idx] > inkCut) && gray[idx] < 215;
+            if (isInk) run++;
+            else if (run > 0) { if (run <= 8) colRuns++; run = 0; }
+          }
+          if (colRuns >= 3) textCols++;
+        }
+        return (smoothPaper / n >= 0.25) && (textRows >= 3 || textCols >= 3);
+      }
+
+      const _origWorkerMsgTap = visionWorker.onmessage;
+      visionWorker.onmessage = (e) => {
+        const msg = e.data;
+        if (msg && msg.type === 'visionResult' && _tapLock) {
+          const now = performance.now();
+          if (now > _tapLock.until || msg.diff > 16) {
+            _tapLock = null;
+          } else {
+            // 使用者已點擊指定對象時，消除邊界偵測猶豫
+            if (autoCropEnabled) {
+              liveHasQuad = true;
+              quadLockCounter = 18;
+              pendingJumpFrames = 0;
+            }
+            // 若畫面中心沒文字但點擊處有文字，一樣放行轉綠圈
+            if (msg.textChecked && !msg.hasText) {
+              if (now - _tapLastProbe > 220) {
+                _tapLastProbe = now;
+                _tapLocalHasText = probeTextAroundTap(_tapLock.x, _tapLock.y);
+              }
+              if (_tapLocalHasText) {
+                if (_origWorkerMsgTap) {
+                  _origWorkerMsgTap({ data: { ...msg, hasText: true } });
+                }
+                return;
+              }
+            }
+          }
+        }
+        if (_origWorkerMsgTap) _origWorkerMsgTap(e);
+      };
+
+      cameraStage.addEventListener('pointerdown', (e) => {
+        if (currentView !== 'camera' || !startOverlay.classList.contains('hidden')) return;
+        const rect = cameraStage.getBoundingClientRect();
+        if (rect.width < 20 || rect.height < 20) return;
+
+        const cssX = clamp(e.clientX - rect.left, 10, rect.width - 10);
+        const cssY = clamp(e.clientY - rect.top, 10, rect.height - 10);
+        const nx = clamp(cssX / rect.width, 0.05, 0.95);
+        const ny = clamp(cssY / rect.height, 0.05, 0.95);
+
+        _tapReticle.style.left = `${cssX}px`;
+        _tapReticle.style.top = `${cssY}px`;
+        _tapReticle.classList.remove('active');
+        requestAnimationFrame(() => _tapReticle.classList.add('active'));
+        clearTimeout(_tapReticleTimer);
+        _tapReticleTimer = setTimeout(() => _tapReticle.classList.remove('active'), 880);
+
+        _tapLastProbe = performance.now();
+        _tapLocalHasText = probeTextAroundTap(nx, ny);
+        _tapLock = { x: nx, y: ny, until: performance.now() + 7000 };
+        playTone(760, 0.03, 0.05);
+
+        if (autoEnabled && scanState !== 'IDLE' && scanState !== 'COOLDOWN') {
+          if (scanState === 'WAIT_FOR_MOTION' || scanState === 'MOVING') {
+            setAutoScanState('STABILIZING');
+          }
+          stableStartTime = performance.now();
+          focusStableSince = 0;
+          if (autoCropEnabled) {
+            liveHasQuad = true;
+            quadLockCounter = 18;
+          }
+        }
+
+        const track = currentStream?.getVideoTracks?.()[0];
+        if (track && track.applyConstraints) {
+          try {
+            track.applyConstraints({
+              advanced: [{ pointsOfInterest: [{ x: nx, y: ny }], focusMode: 'continuous' }]
+            }).catch(() => {});
+          } catch (err) {}
+        }
+      });
+
     })();
   </script>
 </body>
