@@ -8551,9 +8551,8 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
       `;
       btnDeletePage.parentElement.insertBefore(btnSplitTag, btnDeletePage);
 
-      function getTargetSplitIdx() {
-        if (scannedPages.length < 2) return -1;
-        return selectedPageIdx >= scannedPages.length - 1 ? selectedPageIdx - 1 : selectedPageIdx;
+   function getTargetSplitIdx() {
+        return scannedPages.length - 1;
       }
 
       function syncSplitButtonUI() {
@@ -8565,10 +8564,14 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
       btnSplitTag.addEventListener('click', () => {
         const idx = getTargetSplitIdx();
         if (idx < 0) return;
-        scannedPages[idx].splitAfter = !scannedPages[idx].splitAfter;
-        playTone(scannedPages[idx].splitAfter ? 820 : 520, 0.05, 0.08);
+        const added = !scannedPages[idx].splitAfter;
+        scannedPages[idx].splitAfter = added;
+        playTone(added ? 820 : 520, 0.05, 0.08);
         syncSplitButtonUI();
         renderFilmstrips();
+        if (added) {
+          editorFilmstrip.scrollLeft = editorFilmstrip.scrollWidth;
+        }
       });
 
       const _origSyncEditorControls = syncEditorControls;
@@ -8581,34 +8584,28 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         const tiles = Array.from(container.querySelectorAll('.thumb-tile'));
         for (let i = 0; i < tiles.length; i++) {
           const p = scannedPages[i];
-          if (!p) continue;
-          if (i === scannedPages.length - 1) {
+          if (!p || !p.splitAfter) continue;
+          const divider = document.createElement('button');
+          divider.type = 'button';
+          divider.className = 'split-divider';
+          divider.setAttribute('aria-label', 'Remove Split Tag');
+          divider.innerHTML = `
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="7" cy="7" r="2.2" />
+              <circle cx="7" cy="17" r="2.2" />
+              <line x1="20" y1="5" x2="8.8" y2="15.4" />
+              <line x1="14.5" y1="12.5" x2="20" y2="19" />
+              <line x1="8.8" y1="8.6" x2="12" y2="11.5" />
+            </svg>
+          `;
+          divider.addEventListener('click', (e) => {
+            e.stopPropagation();
             p.splitAfter = false;
-            continue;
-          }
-          if (p.splitAfter) {
-            const divider = document.createElement('button');
-            divider.type = 'button';
-            divider.className = 'split-divider';
-            divider.setAttribute('aria-label', 'Remove Split Tag');
-            divider.innerHTML = `
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="7" cy="7" r="2.2" />
-                <circle cx="7" cy="17" r="2.2" />
-                <line x1="20" y1="5" x2="8.8" y2="15.4" />
-                <line x1="14.5" y1="12.5" x2="20" y2="19" />
-                <line x1="8.8" y1="8.6" x2="12" y2="11.5" />
-              </svg>
-            `;
-            divider.addEventListener('click', (e) => {
-              e.stopPropagation();
-              p.splitAfter = false;
-              playTone(480, 0.04, 0.06);
-              syncSplitButtonUI();
-              renderFilmstrips();
-            });
-            tiles[i].after(divider);
-          }
+            playTone(480, 0.04, 0.06);
+            syncSplitButtonUI();
+            renderFilmstrips();
+          });
+          tiles[i].after(divider);
         }
       }
 
@@ -8618,6 +8615,7 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         if (dragState) return;
         injectSplitDividers(camFilmstrip);
         injectSplitDividers(editorFilmstrip);
+        camFilmstrip.scrollLeft = camFilmstrip.scrollWidth;
         const selTile = editorFilmstrip.querySelectorAll('.thumb-tile')[selectedPageIdx];
         if (selTile) selTile.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
         syncSplitButtonUI();
