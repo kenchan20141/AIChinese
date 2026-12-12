@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mono-pdfscan-v3';
+const CACHE_NAME = 'mono-pdfscan-v5';
 const PRECACHE = [
   './pdfscan.html',
   './pdfscan-manifest.json',
