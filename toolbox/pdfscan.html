@@ -10807,6 +10807,124 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         return bytes;
       };
 
+
+      // =====================================================
+      // 零功能減損省電引擎（自動休眠感光元件 + 動態降頻 + 釋放閒置圖層）
+      // =====================================================
+      document.head.insertAdjacentHTML('beforeend', `<style>
+        .start-overlay.hidden .start-door { will-change: auto; }
+        .camera-stage:not(.snap-a):not(.snap-b) .shutter-curtain,
+        .camera-stage:not(.snap-a):not(.snap-b) .shutter-iris { will-change: auto; }
+      </style>`);
+
+      // 1. 切到背景或鎖屏時立刻關閉相機感光元件；回前景自動無縫恢復
+      let _editorCamSleepTimer = 0;
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          clearTimeout(_editorCamSleepTimer);
+          if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+          stopActiveStream();
+        }
+      });
+
+      // 2. 進入編輯／檢視畫面超過 3.5 秒自動休眠相機硬體（快速瞄一眼立刻回來則不斷線）
+      const _origEnterEditorPower = enterEditorView;
+      enterEditorView = function (pageIndex) {
+        _origEnterEditorPower(pageIndex);
+        clearTimeout(_editorCamSleepTimer);
+        _editorCamSleepTimer = setTimeout(() => {
+          if (currentView === 'editor') stopActiveStream();
+        }, 3500);
+      };
+
+      const _origExitEditorPower = exitEditorView;
+      exitEditorView = async function (opts) {
+        clearTimeout(_editorCamSleepTimer);
+        return await _origExitEditorPower(opts);
+      };
+
+      // 3. 動態視覺頻率：翻頁與對焦維持全速 60ms；待機僅輕量偵測、冷卻與純手動全休眠
+      const _origDispatchVision = dispatchVisionTick;
+      let _waitBorderSkip = 0;
+      dispatchVisionTick = async function () {
+        if (document.hidden || currentView !== 'camera') return;
+        if (!autoEnabled && !autoCropEnabled) return;
+        if (autoEnabled && scanState === 'COOLDOWN') return;
+
+        // 待機中（WAIT_FOR_MOTION）每兩幀才做一次完整邊界切割，省下一半 Worker 與 GPU 拷貝電力
+        if (autoEnabled && scanState === 'WAIT_FOR_MOTION') {
+          _waitBorderSkip = (_waitBorderSkip + 1) & 1;
+          if (_waitBorderSkip === 1 && autoCropEnabled) {
+            const origCrop = autoCropEnabled;
+            autoCropEnabled = false;
+            try { await _origDispatchVision(); }
+            finally { autoCropEnabled = origCrop; }
+            return;
+          }
+        }
+        return await _origDispatchVision();
+      };
+
+      // 4. 動態螢幕刷新率：轉綠圈／框線移動時滿幀 90Hz；靜止待機自動降為 ~11Hz 讓 CPU 休息
+      let _powerLoopTimer = 0;
+      startCameraLoop = function () {
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        if (_powerLoopTimer) { clearTimeout(_powerLoopTimer); _powerLoopTimer = 0; }
+
+        const tick = (now) => {
+          if (currentView !== 'camera' || document.hidden) {
+            rafId = 0;
+            return;
+          }
+
+          let maxCornerDelta = 0;
+          if (video.readyState >= 2 && video.videoWidth > 0) {
+            const visionInterval = (autoEnabled && scanState === 'WAIT_FOR_MOTION') ? 105 : 60;
+            if (!visionWorkerBusy && !captureInFlight && now - lastVisionTime >= visionInterval) {
+              lastVisionTime = now;
+              dispatchVisionTick();
+            }
+
+            for (let i = 0; i < 4; i++) {
+              const dx = liveDetectedCorners[i].x - displayCorners[i].x;
+              const dy = liveDetectedCorners[i].y - displayCorners[i].y;
+              maxCornerDelta = Math.max(maxCornerDelta, Math.abs(dx), Math.abs(dy));
+              displayCorners[i].x += dx * 0.30;
+              displayCorners[i].y += dy * 0.30;
+            }
+
+            const reqStableMs = (scanState === 'STABILIZING_FIRST') ? FIRST_STABLE_REQUIRED_MS : STABLE_REQUIRED_MS;
+            if (autoEnabled && (scanState === 'STABILIZING' || scanState === 'STABILIZING_FIRST') && (!autoCropEnabled || liveHasQuad)) {
+              stabilizeProgress = clamp((now - stableStartTime) / reqStableMs, 0, 1);
+            } else {
+              stabilizeProgress = 0;
+            }
+            drawCameraOverlay();
+          }
+
+          const needFullHz =
+            stabilizeProgress > 0 ||
+            maxCornerDelta > 0.0012 ||
+            scanState === 'MOVING' ||
+            scanState === 'STABILIZING' ||
+            scanState === 'STABILIZING_FIRST';
+
+          if (needFullHz) {
+            rafId = requestAnimationFrame(tick);
+          } else {
+            rafId = 0;
+            _powerLoopTimer = setTimeout(() => {
+              _powerLoopTimer = 0;
+              if (currentView === 'camera' && !document.hidden) {
+                rafId = requestAnimationFrame(tick);
+              }
+            }, 90);
+          }
+        };
+
+        rafId = requestAnimationFrame(tick);
+      };
+
     })();
   </script>
 </body>
