@@ -9601,6 +9601,161 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         }
       });
 
+      // =====================================================
+      // 穩定快速啟動：只開主鏡頭不卡死 + 錯誤提示 + 雙門滑開
+      // =====================================================
+      if (!startOverlay.querySelector('.start-door')) {
+        startOverlay.insertAdjacentHTML(
+          'afterbegin',
+          '<div class="start-door left"></div><div class="start-door right"></div>'
+        );
+      }
+
+      document.head.insertAdjacentHTML('beforeend', `<style>
+        @keyframes bootSpinCW  { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        @keyframes bootSpinCCW { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+
+        .start-overlay {
+          background: transparent;
+          overflow: hidden;
+          transition: opacity 0.18s ease 0.36s, visibility 0.54s;
+        }
+        .start-door {
+          position: absolute;
+          top: 0; bottom: 0; width: 51%;
+          background: linear-gradient(180deg, #272622 0%, #151513 100%);
+          transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+          will-change: transform;
+          pointer-events: none;
+        }
+        .start-door.left  { left: 0;  border-right: 3px solid var(--brass); }
+        .start-door.right { right: 0; border-left:  3px solid var(--brass-dark); }
+        .start-overlay.hidden .start-door.left  { transform: translateX(-105%); }
+        .start-overlay.hidden .start-door.right { transform: translateX(105%); }
+
+        .mech-dial-plate {
+          z-index: 2;
+          transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+        }
+        .start-overlay.hidden .mech-dial-plate { transform: scale(1.18); opacity: 0; }
+        .start-overlay.dial-booting .start-trigger { transform: scale(0.92); }
+        .start-overlay.dial-booting .start-trigger svg { animation: bootSpinCW 1.1s linear infinite; }
+        .start-overlay.dial-booting .dial-ring.outer {
+          border-color: rgba(234, 228, 214, 0.45);
+          animation: bootSpinCW 2.6s linear infinite;
+        }
+        .start-overlay.dial-booting .dial-ring.middle {
+          border: 2px solid transparent;
+          border-top-color: var(--brass);
+          border-bottom-color: rgba(200, 152, 68, 0.35);
+          animation: bootSpinCCW 0.9s linear infinite;
+        }
+        .start-overlay.hidden .start-trigger svg,
+        .start-overlay.hidden .dial-ring.outer,
+        .start-overlay.hidden .dial-ring.middle { animation: none; }
+      </style>`);
+
+ resolveAndOpenNormalRearCamera = async function () {
+        const idealRes = {
+          aspectRatio: { ideal: 4 / 3 },
+          width: { ideal: 2560 },
+          height: { ideal: 1920 },
+          frameRate: { ideal: 30, max: 60 }
+        };
+
+        if (rearLensResolved && rearDevices.length > 0 && rearDevices[rearDeviceIdx]) {
+          await openStreamWithConstraints({
+            deviceId: { exact: rearDevices[rearDeviceIdx].deviceId },
+            ...idealRes
+          });
+          return;
+        }
+
+        await openStreamWithConstraints({ facingMode: { ideal: 'environment' }, ...idealRes });
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+        const allDevices = await navigator.mediaDevices.enumerateDevices();
+        const videoInputs = allDevices.filter(d => d.kind === 'videoinput');
+        const nonFront = videoInputs.filter(d => !isFrontLabel(d.label || ''));
+        const mainOnly = nonFront.filter(d => !isAuxRearLabel(d.label || ''));
+        const pool = mainOnly.length > 0 ? mainOnly : (nonFront.length > 0 ? nonFront : videoInputs);
+
+        rearDevices = pool
+          .map((dev, idx) => ({ dev, score: scoreRearCandidate(dev, idx) }))
+          .sort((a, b) => b.score - a.score)
+          .map(x => x.dev);
+        rearDeviceIdx = 0;
+        rearLensResolved = true;
+
+        if (rearDevices.length <= 1) return;
+
+        const curTrack = currentStream?.getVideoTracks?.()?.[0];
+        const curId = curTrack?.getSettings?.().deviceId;
+        const curCaps = curTrack?.getCapabilities ? curTrack.getCapabilities() : {};
+        const curIsMainCaps =
+          (!curCaps.zoom || typeof curCaps.zoom.min !== 'number' || curCaps.zoom.min >= 0.95) &&
+          (!Array.isArray(curCaps.focusMode) || curCaps.focusMode.includes('continuous')) &&
+          curCaps.torch === true;
+        const topIsMain = /camera2\s+0\b|\bmain\b|\bprimary\b|\b1x\b/i.test(rearDevices[0].label || '');
+
+        if ((topIsMain && rearDevices[0].deviceId !== curId) || !curIsMainCaps) {
+          const targetIdx = (rearDevices[0].deviceId === curId && rearDevices.length > 1) ? 1 : 0;
+          try {
+            stopActiveStream();
+            await new Promise(r => setTimeout(r, 60));
+            await openStreamWithConstraints({
+              deviceId: { exact: rearDevices[targetIdx].deviceId },
+              ...idealRes
+            });
+            rearDeviceIdx = targetIdx;
+          } catch (e) {
+            await openStreamWithConstraints({ facingMode: { ideal: 'environment' }, ...idealRes });
+          }
+        }
+      };
+
+      startCamera = async function () {
+        camErrorBanner.classList.remove('visible');
+        startOverlay.classList.add('dial-booting');
+        try {
+          initGPUBackend();
+          if (facingMode === 'environment') {
+            await resolveAndOpenNormalRearCamera();
+          } else {
+            await openStreamWithConstraints({
+              facingMode: { ideal: 'user' },
+              width: { ideal: 2560 }, height: { ideal: 1920 }, frameRate: { ideal: 30, max: 60 }
+            });
+          }
+
+          layoutCameraStage();
+          startOverlay.classList.remove('dial-booting');
+          startOverlay.classList.add('hidden');
+          btnToggleAuto.disabled = false;
+          btnManual.disabled = false;
+          btnSwitchCam.disabled = false;
+          btnCycleLens.disabled = !(facingMode === 'environment' && rearDevices.length > 1);
+
+          visionWorker.postMessage({ type: 'resetMotion', clearCaptured: false });
+          liveHasQuad = false;
+          quadLockCounter = 0;
+          stabilizeProgress = 0;
+          stableStartTime = performance.now();
+          if (autoEnabled) {
+            setAutoScanState(scannedPages.length === 0 ? 'STABILIZING_FIRST' : 'WAIT_FOR_MOTION');
+          } else {
+            setAutoScanState('IDLE');
+          }
+          startCameraLoop();
+        } catch (err) {
+          startOverlay.classList.remove('dial-booting');
+          startOverlay.classList.remove('hidden');
+          const lbl = camErrorBanner.querySelector('.key-label');
+          if (lbl) lbl.textContent = err?.name ? err.name.slice(0, 10) : '無鏡';
+          camErrorBanner.classList.add('visible');
+        }
+      };
+
     })();
   </script>
 </body>
