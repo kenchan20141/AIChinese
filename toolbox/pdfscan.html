@@ -10728,6 +10728,85 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
       editBwStrengthSlider.value = '58';
       editBwVal.textContent = '58';
 
+      // =====================================================
+      // 文字深淺平均化（淺色鉛筆／藍紅筆跡同步拉深，紙底維持純白）
+      // =====================================================
+      function equalizeInkUniformity(bytes, w, h, strength) {
+        const len = bytes.length;
+        if (len < 16) return;
+
+        const histR = new Int32Array(256);
+        const histG = new Int32Array(256);
+        const histB = new Int32Array(256);
+        const sampleStep = Math.max(1, ((w * h) / 4096) | 0) * 4;
+        let sampleCnt = 0;
+
+        for (let p = 0; p < len; p += sampleStep) {
+          histR[bytes[p]]++;
+          histG[bytes[p + 1]]++;
+          histB[bytes[p + 2]]++;
+          sampleCnt++;
+        }
+
+        const pickP82 = (hist) => {
+          const target = (sampleCnt * 0.82) | 0;
+          let acc = 0;
+          for (let v = 0; v < 256; v++) {
+            acc += hist[v];
+            if (acc >= target) return Math.max(110, v);
+          }
+          return 235;
+        };
+
+        const paperR = pickP82(histR);
+        const paperG = pickP82(histG);
+        const paperB = pickP82(histB);
+
+        const lutR = new Uint8Array(256);
+        const lutG = new Uint8Array(256);
+        const lutB = new Uint8Array(256);
+        for (let v = 0; v < 256; v++) {
+          lutR[v] = clamp(Math.round((v / paperR) * 255), 0, 255);
+          lutG[v] = clamp(Math.round((v / paperG) * 255), 0, 255);
+          lutB[v] = clamp(Math.round((v / paperB) * 255), 0, 255);
+        }
+
+        const sNorm = clamp((strength - 15) / 70, 0, 1);
+        const blackCut = 0.44 + sNorm * 0.24;
+        const whiteCut = 0.90 - sNorm * 0.06;
+        const span = Math.max(0.14, whiteCut - blackCut);
+        const inkGamma = 3.2 + sNorm * 0.9;
+
+        const toneLut = new Uint8Array(256);
+        for (let v = 0; v < 256; v++) {
+          const ratio = v / 255;
+          const t = clamp((ratio - blackCut) / span, 0, 1);
+          toneLut[v] = Math.round(255 * Math.pow(t, inkGamma));
+        }
+
+        for (let p = 0; p < len; p += 4) {
+          const rn = lutR[bytes[p]];
+          const gn = lutG[bytes[p + 1]];
+          const bn = lutB[bytes[p + 2]];
+          const minC = rn < gn ? (rn < bn ? rn : bn) : (gn < bn ? gn : bn);
+          const avgC = ((rn + gn + bn) * 341) >> 10;
+          const out = toneLut[(avgC + minC) >> 1];
+          bytes[p] = out;
+          bytes[p + 1] = out;
+          bytes[p + 2] = out;
+        }
+      }
+
+      const _origRunGpuForEqualize = runGpuWithSafeFallback;
+      runGpuWithSafeFallback = async function (rawBitmap, corners, identity, dstW, dstH, bwClean, bwStrength) {
+        if (!bwClean) {
+          return await _origRunGpuForEqualize(rawBitmap, corners, identity, dstW, dstH, false, bwStrength);
+        }
+        const bytes = await _origRunGpuForEqualize(rawBitmap, corners, identity, dstW, dstH, false, bwStrength);
+        equalizeInkUniformity(bytes, dstW, dstH, bwStrength);
+        return bytes;
+      };
+
     })();
   </script>
 </body>
