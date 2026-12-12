@@ -9756,6 +9756,711 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         }
       };
 
+
+      // =====================================================
+      // 當代藝術感 PDF 匯出命名系統（分類樹 + 多段一次命名 + 防重複區分）
+      // =====================================================
+      document.head.insertAdjacentHTML('beforeend', `<style>
+        .exp-backdrop {
+          position: fixed;
+          inset: 0;
+          z-index: 65;
+          background: rgba(10, 10, 8, 0.86);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 14px;
+          opacity: 0;
+          pointer-events: none;
+          transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .exp-backdrop.open { opacity: 1; pointer-events: auto; }
+
+        .exp-sheet {
+          width: min(94vw, 440px);
+          max-height: 88dvh;
+          display: flex;
+          flex-direction: column;
+          background:
+            linear-gradient(180deg, rgba(255, 250, 238, 0.03) 0%, transparent 28%),
+            #1b1b18;
+          border: 1px solid #3c3a32;
+          border-top: 3px solid var(--brass);
+          border-radius: 4px;
+          box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+          overflow: hidden;
+          transform: translateY(14px) scale(0.98);
+          transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .exp-backdrop.open .exp-sheet { transform: translateY(0) scale(1); }
+
+        .exp-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 14px 16px 12px;
+          border-bottom: 1px solid #2e2d28;
+          background: #151513;
+        }
+        .exp-title-wrap { display: flex; align-items: baseline; gap: 10px; }
+        .exp-index-tag {
+          font-family: var(--font-mono);
+          font-size: 10px;
+          letter-spacing: 0.18em;
+          color: var(--brass);
+          border: 1px solid var(--brass-dark);
+          padding: 2px 6px;
+          border-radius: 2px;
+        }
+        .exp-title {
+          font-family: var(--font-serif);
+          font-size: 16px;
+          font-weight: 700;
+          letter-spacing: 0.2em;
+          color: var(--ivory);
+        }
+        .exp-close {
+          width: 32px; height: 32px;
+          border-radius: 3px;
+          min-width: 0;
+        }
+
+        .exp-body {
+          padding: 14px 16px;
+          overflow-y: auto;
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
+        }
+
+        /* 第一層：大分類美術館導覽列 */
+        .exp-pillars {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 6px;
+          padding: 4px;
+          background: #11110f;
+          border: 1px solid #2a2924;
+          border-radius: 4px;
+        }
+        .exp-pillar-btn {
+          height: 38px;
+          border-radius: 3px;
+          background: transparent;
+          border: 1px solid transparent;
+          box-shadow: none;
+          color: var(--ivory-muted);
+          flex-direction: row;
+          gap: 6px;
+        }
+        .exp-pillar-btn .exp-num {
+          font-family: var(--font-mono);
+          font-size: 9.5px;
+          opacity: 0.6;
+        }
+        .exp-pillar-btn .key-label { font-size: 12px; letter-spacing: 0.14em; }
+        .exp-pillar-btn.active {
+          background: linear-gradient(180deg, #2b2a24 0%, #22211d 100%);
+          border-color: var(--brass-dark);
+          color: var(--ivory);
+          box-shadow: inset 0 1px 0 rgba(255, 250, 238, 0.1);
+        }
+        .exp-pillar-btn.active .exp-num { color: var(--brass); opacity: 1; }
+
+        /* 第二層：子選項幾何矩陣 */
+        .exp-subpanel {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          padding: 12px;
+          background: #151513;
+          border: 1px solid #2a2924;
+          border-radius: 4px;
+        }
+        .exp-chip-row {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 6px;
+        }
+        .exp-chip-row.cols-2 { grid-template-columns: repeat(2, 1fr); }
+        .exp-group-label {
+          font-size: 10.5px;
+          letter-spacing: 0.2em;
+          color: var(--ivory-muted);
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .exp-group-label::after {
+          content: "";
+          flex: 1;
+          height: 1px;
+          background: #2b2a25;
+        }
+
+        .exp-chip {
+          height: 38px;
+          border-radius: 3px;
+          color: var(--ivory-muted);
+        }
+        .exp-chip .key-label { font-size: 12px; letter-spacing: 0.12em; }
+        .exp-chip.active {
+          background: linear-gradient(180deg, #352d1d 0%, #262015 100%);
+          border-color: var(--brass);
+          color: var(--ivory);
+        }
+
+        /* 分段命名佇列（支援多分割一次命名） */
+        .exp-seg-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+        .exp-seg-card {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          padding: 10px 12px;
+          background: #141412;
+          border: 1px solid #2e2d28;
+          border-left: 3px solid var(--enamel-green-hi);
+          border-radius: 3px;
+        }
+        .exp-seg-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+        }
+        .exp-seg-meta {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .exp-seg-thumb {
+          width: 24px;
+          height: 32px;
+          object-fit: cover;
+          border-radius: 2px;
+          border: 1px solid #3a3832;
+        }
+        .exp-seg-pages {
+          font-family: var(--font-mono);
+          font-size: 11px;
+          color: var(--ivory-muted);
+        }
+        .exp-mini-switch {
+          display: inline-flex;
+          gap: 4px;
+        }
+        .exp-mini-btn {
+          height: 26px;
+          min-width: 0;
+          padding: 0 8px;
+          border-radius: 2px;
+          font-size: 10.5px;
+          letter-spacing: 0.08em;
+          color: var(--ivory-muted);
+        }
+        .exp-mini-btn.active {
+          border-color: var(--brass);
+          color: var(--ivory);
+          background: #332c1d;
+        }
+
+        .exp-input-wrap {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .exp-input {
+          flex: 1;
+          min-width: 0;
+          height: 38px;
+          padding: 0 10px;
+          border-radius: 3px;
+          border: 1px solid #3c3a32;
+          background: #0d0d0b;
+          color: var(--ivory);
+          font-family: var(--font-serif);
+          font-size: 14px;
+          letter-spacing: 0.06em;
+          outline: none;
+          user-select: text;
+          -webkit-user-select: text;
+        }
+        .exp-input:focus { border-color: var(--brass); }
+        .exp-input.warn { border-color: var(--vermilion-hi); }
+
+        .exp-preview-line {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding-top: 6px;
+          border-top: 1px dashed #292823;
+        }
+        .exp-filename {
+          font-family: var(--font-mono);
+          font-size: 11.5px;
+          color: var(--ivory);
+          word-break: break-all;
+        }
+        .exp-dup-badge {
+          font-family: var(--font-serif);
+          font-size: 10px;
+          letter-spacing: 0.08em;
+          color: var(--brass);
+          white-space: nowrap;
+        }
+
+        .exp-foot {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 12px 16px;
+          border-top: 1px solid #2e2d28;
+          background: #151513;
+        }
+        .exp-stamp-toggle {
+          height: 38px;
+          padding: 0 10px;
+          border-radius: 3px;
+          flex-direction: row;
+          gap: 6px;
+          color: var(--ivory-muted);
+        }
+        .exp-stamp-toggle.active {
+          border-color: var(--brass);
+          color: var(--ivory);
+          background: #2b2519;
+        }
+      </style>`);
+
+      document.body.insertAdjacentHTML('beforeend', `
+        <div id="exportNamingModal" class="exp-backdrop">
+          <div class="exp-sheet">
+            <div class="exp-head">
+              <div class="exp-title-wrap">
+                <span id="expBatchBadge" class="exp-index-tag">PDF 01</span>
+                <span class="exp-title">典藏命名</span>
+              </div>
+              <button id="btnCloseExpModal" class="exp-close" aria-label="Close">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+
+            <div class="exp-body">
+              <div class="exp-pillars">
+                <button class="exp-pillar-btn active" data-pillar="reading">
+                  <span class="exp-num">01</span><span class="key-label">閱讀卷</span>
+                </button>
+                <button class="exp-pillar-btn" data-pillar="writing">
+                  <span class="exp-num">02</span><span class="key-label">寫作卷</span>
+                </button>
+                <button class="exp-pillar-btn" data-pillar="custom">
+                  <span class="exp-num">03</span><span class="key-label">自定義</span>
+                </button>
+              </div>
+
+              <div id="expReadingPanel" class="exp-subpanel">
+                <div class="exp-group-label">閱讀卷項目</div>
+                <div class="exp-chip-row">
+                  <button class="exp-chip active" data-cat="reading" data-sub="閱讀篇章"><span class="key-label">閱讀篇章</span></button>
+                  <button class="exp-chip" data-cat="reading" data-sub="學生答卷"><span class="key-label">學生答卷</span></button>
+                  <button class="exp-chip" data-cat="reading" data-sub="評分參考"><span class="key-label">評分參考</span></button>
+                </div>
+              </div>
+
+              <div id="expWritingPanel" class="exp-subpanel" style="display:none;">
+                <div class="exp-group-label">長文（輸入文章名稱）</div>
+                <div class="exp-chip-row cols-2">
+                  <button class="exp-chip" data-cat="long" data-sub="大綱"><span class="key-label">大綱</span></button>
+                  <button class="exp-chip" data-cat="long" data-sub="文章"><span class="key-label">文章</span></button>
+                </div>
+                <div class="exp-group-label" style="margin-top:2px;">實用文</div>
+                <div class="exp-chip-row cols-2">
+                  <button class="exp-chip" data-cat="practical" data-sub="閱讀資料"><span class="key-label">閱讀資料</span></button>
+                  <button class="exp-chip" data-cat="practical" data-sub="學生答卷"><span class="key-label">學生答卷</span></button>
+                </div>
+              </div>
+
+              <div id="expCustomPanel" class="exp-subpanel" style="display:none;">
+                <div class="exp-group-label">自由輸入檔案名稱</div>
+              </div>
+
+              <div id="expSegList" class="exp-seg-list"></div>
+            </div>
+
+            <div class="exp-foot">
+              <button id="btnExpStampToggle" class="exp-stamp-toggle" title="強制附上時間序號">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <polyline points="12 7 12 12 15.5 14" />
+                </svg>
+                <span class="key-label">附時間號</span>
+              </button>
+              <button id="btnConfirmExport" class="export-lever-btn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                <span class="key-label">確認匯出</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `);
+
+      const exportNamingModal = document.getElementById('exportNamingModal');
+      const expBatchBadge = document.getElementById('expBatchBadge');
+      const btnCloseExpModal = document.getElementById('btnCloseExpModal');
+      const expPillarBtns = Array.from(exportNamingModal.querySelectorAll('.exp-pillar-btn'));
+      const expReadingPanel = document.getElementById('expReadingPanel');
+      const expWritingPanel = document.getElementById('expWritingPanel');
+      const expCustomPanel = document.getElementById('expCustomPanel');
+      const expChips = Array.from(exportNamingModal.querySelectorAll('.exp-chip'));
+      const expSegList = document.getElementById('expSegList');
+      const btnExpStampToggle = document.getElementById('btnExpStampToggle');
+      const btnConfirmExport = document.getElementById('btnConfirmExport');
+
+      const EXP_HIST_KEY = 'mono_pdf_export_history_v1';
+      let expGroups = [];
+      let expSegConfigs = [];
+      let activePillar = 'reading';
+      let activeCat = 'reading';
+      let activeSub = '閱讀篇章';
+      let alwaysAppendStamp = false;
+
+      function loadExportHistory() {
+        try { return JSON.parse(localStorage.getItem(EXP_HIST_KEY) || '{}'); }
+        catch (e) { return {}; }
+      }
+
+      function sanitizePdfBase(str) {
+        return String(str || '').replace(/[\\/:*?"<>|]/g, '').trim();
+      }
+
+      function buildSegmentRawBase(seg) {
+        if (seg.cat === 'long') {
+          const cleanTitle = sanitizePdfBase(seg.title.replace(/^《|》$/g, ''));
+          if (!cleanTitle) return '';
+          return `《${cleanTitle}》${seg.sub}`;
+        }
+        if (seg.cat === 'custom') {
+          return sanitizePdfBase(seg.customName) || '掃描文件';
+        }
+        return seg.sub;
+      }
+
+      function resolveExportFilenames(commitHistory = false) {
+        const history = loadExportHistory();
+        const now = new Date();
+        const stamp = `${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+        const batchCount = {};
+
+        const results = expSegConfigs.map((seg) => {
+          const base = buildSegmentRawBase(seg);
+          if (!base) return { base: '', filename: '', isDup: false };
+          const prev = history[base] || 0;
+          batchCount[base] = (batchCount[base] || 0) + 1;
+          const totalSeq = prev + batchCount[base];
+          const isDup = prev > 0 || batchCount[base] > 1;
+          const needSuffix = alwaysAppendStamp || isDup;
+          const finalBase = needSuffix ? `${base}_${pad2(totalSeq)}_${stamp}` : base;
+          return { base, filename: `${finalBase}.pdf`, isDup, totalSeq };
+        });
+
+        if (commitHistory) {
+          for (const r of results) {
+            if (r.base) history[r.base] = (history[r.base] || 0) + 1;
+          }
+          try { localStorage.setItem(EXP_HIST_KEY, JSON.stringify(history)); } catch (e) {}
+        }
+        return results;
+      }
+
+      function updateExportPreviews() {
+        const resolved = resolveExportFilenames(false);
+        const cards = expSegList.querySelectorAll('.exp-seg-card');
+        cards.forEach((card, i) => {
+          const r = resolved[i];
+          const nameEl = card.querySelector('.exp-filename');
+          const dupEl = card.querySelector('.exp-dup-badge');
+          if (nameEl) {
+            nameEl.textContent = r.filename || '（請輸入文章名稱）';
+            nameEl.style.color = r.filename ? 'var(--ivory)' : '#e08b80';
+          }
+          if (dupEl) {
+            dupEl.textContent = r.isDup ? `同名防撞 #${pad2(r.totalSeq)}` : '';
+          }
+        });
+      }
+
+      function renderExportSegments() {
+        expSegList.innerHTML = '';
+        let pageCursor = 1;
+
+        expSegConfigs.forEach((seg, idx) => {
+          const pages = expGroups[idx];
+          const startP = pageCursor;
+          const endP = pageCursor + pages.length - 1;
+          pageCursor = endP + 1;
+
+          const card = document.createElement('div');
+          card.className = 'exp-seg-card';
+
+          const top = document.createElement('div');
+          top.className = 'exp-seg-top';
+
+          const meta = document.createElement('div');
+          meta.className = 'exp-seg-meta';
+          const img = document.createElement('img');
+          img.className = 'exp-seg-thumb';
+          img.src = pages[0].thumbUrl;
+          const pTxt = document.createElement('span');
+          pTxt.className = 'exp-seg-pages';
+          pTxt.textContent = `${pad2(idx + 1)} · P.${pad2(startP)}${startP !== endP ? `–${pad2(endP)}` : ''}`;
+          meta.appendChild(img);
+          meta.appendChild(pTxt);
+          top.appendChild(meta);
+
+          // 每個分段都可獨立微調子項目
+          const sw = document.createElement('div');
+          sw.className = 'exp-mini-switch';
+          const opts = seg.cat === 'reading'
+            ? ['閱讀篇章', '學生答卷', '評分參考']
+            : (seg.cat === 'long'
+              ? ['大綱', '文章']
+              : (seg.cat === 'practical' ? ['閱讀資料', '學生答卷'] : []));
+
+          opts.forEach((opt) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'exp-mini-btn' + (seg.sub === opt ? ' active' : '');
+            b.textContent = opt;
+            b.addEventListener('click', () => {
+              seg.sub = opt;
+              sw.querySelectorAll('.exp-mini-btn').forEach(x => x.classList.toggle('active', x.textContent === opt));
+              updateExportPreviews();
+            });
+            sw.appendChild(b);
+          });
+          top.appendChild(sw);
+          card.appendChild(top);
+
+          if (seg.cat === 'long' || seg.cat === 'custom') {
+            const inputWrap = document.createElement('div');
+            inputWrap.className = 'exp-input-wrap';
+
+            const inp = document.createElement('input');
+            inp.type = 'text';
+            inp.className = 'exp-input';
+            inp.placeholder = seg.cat === 'long' ? '輸入文章名稱（例如：春風）' : '輸入自定義檔案名稱…';
+            inp.value = seg.cat === 'long' ? seg.title : seg.customName;
+            inp.addEventListener('input', () => {
+              inp.classList.remove('warn');
+              if (seg.cat === 'long') seg.title = inp.value;
+              else seg.customName = inp.value;
+              updateExportPreviews();
+            });
+            inputWrap.appendChild(inp);
+
+            if (seg.cat === 'long' && expSegConfigs.length > 1 && idx === 0) {
+              const syncBtn = document.createElement('button');
+              syncBtn.type = 'button';
+              syncBtn.className = 'exp-mini-btn active';
+              syncBtn.style.height = '38px';
+              syncBtn.textContent = '同篇名';
+              syncBtn.addEventListener('click', () => {
+                expSegConfigs.forEach(s => { if (s.cat === 'long') s.title = inp.value; });
+                expSegList.querySelectorAll('.exp-input').forEach(el => {
+                  el.value = inp.value;
+                  el.classList.remove('warn');
+                });
+                updateExportPreviews();
+              });
+              inputWrap.appendChild(syncBtn);
+            }
+            card.appendChild(inputWrap);
+          }
+
+          const prevLine = document.createElement('div');
+          prevLine.className = 'exp-preview-line';
+          prevLine.innerHTML = `<span class="exp-filename"></span><span class="exp-dup-badge"></span>`;
+          card.appendChild(prevLine);
+
+          expSegList.appendChild(card);
+        });
+
+        updateExportPreviews();
+        const firstInput = expSegList.querySelector('.exp-input');
+   
+      }
+
+      function syncModalPanels() {
+        expPillarBtns.forEach(b => b.classList.toggle('active', b.dataset.pillar === activePillar));
+        expReadingPanel.style.display = activePillar === 'reading' ? 'flex' : 'none';
+        expWritingPanel.style.display = activePillar === 'writing' ? 'flex' : 'none';
+        expCustomPanel.style.display  = activePillar === 'custom'  ? 'flex' : 'none';
+        expChips.forEach(c => c.classList.toggle('active', c.dataset.cat === activeCat && c.dataset.sub === activeSub));
+      }
+
+      expPillarBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          activePillar = btn.dataset.pillar;
+          if (activePillar === 'reading') { activeCat = 'reading'; activeSub = '閱讀篇章'; }
+          else if (activePillar === 'writing') {
+            if (activeCat !== 'long' && activeCat !== 'practical') { activeCat = 'long'; activeSub = '大綱'; }
+          } else {
+            activeCat = 'custom'; activeSub = '';
+          }
+          expSegConfigs.forEach(s => { s.cat = activeCat; s.sub = activeSub; });
+          syncModalPanels();
+          renderExportSegments();
+        });
+      });
+
+      expChips.forEach(chip => {
+        chip.addEventListener('click', () => {
+          activeCat = chip.dataset.cat;
+          activeSub = chip.dataset.sub;
+          expSegConfigs.forEach(s => { s.cat = activeCat; s.sub = activeSub; });
+          syncModalPanels();
+          renderExportSegments();
+        });
+      });
+
+      btnExpStampToggle.addEventListener('click', () => {
+        alwaysAppendStamp = !alwaysAppendStamp;
+        btnExpStampToggle.classList.toggle('active', alwaysAppendStamp);
+        updateExportPreviews();
+      });
+
+      btnCloseExpModal.addEventListener('click', () => exportNamingModal.classList.remove('open'));
+      exportNamingModal.addEventListener('click', (e) => {
+        if (e.target === exportNamingModal) exportNamingModal.classList.remove('open');
+      });
+
+      function openExportNamingModal() {
+        if (scannedPages.length === 0) return;
+        expGroups = [];
+        let cur = [];
+        for (let i = 0; i < scannedPages.length; i++) {
+          cur.push(scannedPages[i]);
+          if (scannedPages[i].splitAfter && i < scannedPages.length - 1) {
+            expGroups.push(cur);
+            cur = [];
+          }
+        }
+        if (cur.length > 0) expGroups.push(cur);
+
+        expBatchBadge.textContent = `PDF ${pad2(expGroups.length)}`;
+        expSegConfigs = expGroups.map(() => ({
+          cat: activeCat,
+          sub: activeSub,
+          title: '',
+          customName: ''
+        }));
+
+        syncModalPanels();
+        renderExportSegments();
+        exportNamingModal.classList.add('open');
+      }
+
+      btnConfirmExport.addEventListener('click', async () => {
+        const inputs = expSegList.querySelectorAll('.exp-input');
+        let missingIdx = -1;
+        expSegConfigs.forEach((seg, i) => {
+          if (seg.cat === 'long' && !sanitizePdfBase(seg.title.replace(/^《|》$/g, ''))) {
+            if (missingIdx < 0) missingIdx = i;
+          }
+        });
+        if (missingIdx >= 0) {
+          const badInput = expSegList.querySelectorAll('.exp-seg-card')[missingIdx]?.querySelector('.exp-input');
+          if (badInput) {
+            badInput.classList.add('warn');
+            badInput.focus();
+          }
+          playTone(320, 0.08, 0.08);
+          return;
+        }
+
+        const resolved = resolveExportFilenames(true);
+        exportNamingModal.classList.remove('open');
+        busyModal.classList.add('open');
+        await new Promise(r => setTimeout(r, 30));
+
+        try {
+          const { jsPDF } = window.jspdf;
+          for (let g = 0; g < expGroups.length; g++) {
+            const pages = expGroups[g];
+            let doc = null;
+
+            for (let i = 0; i < pages.length; i++) {
+              const p = pages[i];
+              if (p._procPromise) await p._procPromise;
+              if (p._procDirty || !p.processedBlob) {
+                await processPage(p, { encodeBlob: true });
+              }
+
+              const jpgBytes = new Uint8Array(await p.processedBlob.arrayBuffer());
+              const imgW = p.processedWidth;
+              const imgH = p.processedHeight;
+
+              let fmt, orientation;
+              if (p.pageFormat === 'a4-p') {
+                fmt = 'a4'; orientation = 'p';
+              } else if (p.pageFormat === 'a4-l') {
+                fmt = 'a4'; orientation = 'l';
+              } else if (p.pageFormat === 'square') {
+                fmt = [210, 210]; orientation = 'p';
+              } else {
+                const ratio = imgW / imgH;
+                if (ratio >= 1) {
+                  const wMm = 297, hMm = Math.max(60, Math.round(wMm / ratio));
+                  fmt = [wMm, hMm]; orientation = wMm >= hMm ? 'l' : 'p';
+                } else {
+                  const wMm = 210, hMm = Math.max(60, Math.round(wMm / ratio));
+                  fmt = [wMm, hMm]; orientation = 'p';
+                }
+              }
+
+              if (i === 0) doc = new jsPDF({ orientation, unit: 'mm', format: fmt, compress: true });
+              else doc.addPage(fmt, orientation);
+
+              const pageW = doc.internal.pageSize.getWidth();
+              const pageH = doc.internal.pageSize.getHeight();
+              const fit = Math.min(pageW / imgW, pageH / imgH);
+              const drawW = imgW * fit, drawH = imgH * fit;
+              doc.addImage(jpgBytes, 'JPEG', (pageW - drawW) / 2, (pageH - drawH) / 2, drawW, drawH, undefined, 'NONE');
+            }
+
+            doc.save(resolved[g].filename);
+            if (g < expGroups.length - 1) {
+              await new Promise(r => setTimeout(r, 260));
+            }
+          }
+
+          playTone(1180, 0.14, 0.15);
+          showToast();
+        } catch (err) {
+          console.error(err);
+        } finally {
+          busyModal.classList.remove('open');
+        }
+      });
+
+      // 攔截原本匯出按鈕點擊，改為開啟典藏命名視窗
+      btnExportPdf.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        openExportNamingModal();
+      }, true);
+
     })();
   </script>
 </body>
