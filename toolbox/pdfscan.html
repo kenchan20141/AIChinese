@@ -8529,39 +8529,22 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         const nx = clamp((cx - ix) / iw, 0, 1);
         const ny = clamp((cy - iy) / ih, 0, 1);
 
-        if (activeHandle.type === 'corner') {
+     if (activeHandle.type === 'corner') {
           const i = activeHandle.index;
-          const opp = (i + 2) % 4;
-          const adj1 = (i + 1) % 4;
-          const adj2 = (i + 3) % 4;
-          const base = activeHandle.startCorners;
-
-          const u1x = base[adj1].x - base[opp].x;
-          const u1y = base[adj1].y - base[opp].y;
-          const u2x = base[adj2].x - base[opp].x;
-          const u2y = base[adj2].y - base[opp].y;
-          const det = u1x * u2y - u1y * u2x;
-
-          if (Math.abs(det) > 1e-6) {
-            const vx = nx - base[opp].x;
-            const vy = ny - base[opp].y;
-            const a = (vx * u2y - vy * u2x) / det;
-            const b = (u1x * vy - u1y * vx) / det;
-
-            if (a > 0.08 && b > 0.08) {
-              const cand = cloneCorners(base);
-              cand[adj1] = { x: base[opp].x + a * u1x, y: base[opp].y + a * u1y };
-              cand[adj2] = { x: base[opp].x + b * u2x, y: base[opp].y + b * u2y };
-              cand[i] = {
-                x: cand[adj1].x + cand[adj2].x - base[opp].x,
-                y: cand[adj1].y + cand[adj2].y - base[opp].y
-              };
-              const inBounds = cand.every(p => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1);
-              if (inBounds && isConvexQuad(cand) && quadArea(cand) > 0.02) {
-                page.corners = cand;
-                updateLoupe(cand[i].x, cand[i].y, cssX, cssY);
-              }
-            }
+          let cand = cloneCorners(page.corners);
+          cand[i] = { x: nx, y: ny };
+          if (!isConvexQuad(cand) || quadArea(cand) <= 0.02) {
+            const tryX = cloneCorners(page.corners);
+            tryX[i] = { x: nx, y: page.corners[i].y };
+            const tryY = cloneCorners(page.corners);
+            tryY[i] = { x: page.corners[i].x, y: ny };
+            if (isConvexQuad(tryX) && quadArea(tryX) > 0.02) cand = tryX;
+            else if (isConvexQuad(tryY) && quadArea(tryY) > 0.02) cand = tryY;
+            else cand = null;
+          }
+          if (cand) {
+            page.corners = cand;
+            updateLoupe(cand[i].x, cand[i].y, cssX, cssY);
           }
         } else if (activeHandle.type === 'edge') {
           const i0 = activeHandle.index, i1 = (i0 + 1) % 4;
