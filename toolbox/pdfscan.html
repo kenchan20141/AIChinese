@@ -10968,6 +10968,318 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         rafId = requestAnimationFrame(tick);
       };
 
+
+    // =====================================================
+      // 點擊座標升級為「陰影紙張種子」（單步外掛：直接介入 Worker 尋邊）
+      // =====================================================
+      function isPointNearQuad(px, py, pts, tol = 0.05) {
+        if (!pts || pts.length !== 4) return false;
+        let inside = false;
+        for (let i = 0, j = 3; i < 4; j = i++) {
+          const xi = pts[i].x, yi = pts[i].y, xj = pts[j].x, yj = pts[j].y;
+          if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-9) + xi)) {
+            inside = !inside;
+          }
+        }
+        if (inside) return true;
+        for (let i = 0; i < 4; i++) {
+          const a = pts[i], b = pts[(i + 1) % 4];
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const len2 = dx * dx + dy * dy || 1e-9;
+          const t = clamp(((px - a.x) * dx + (py - a.y) * dy) / len2, 0, 1);
+          if (Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy)) <= tol) return true;
+        }
+        return false;
+      }
+
+      const _tapSeedWorkerCode = workerCode + `
+        let currentTapSeed = null;
+
+        function workerPointDistToQuad(px, py, pts) {
+          let inside = false;
+          for (let i = 0, j = 3; i < 4; j = i++) {
+            const xi = pts[i].x, yi = pts[i].y, xj = pts[j].x, yj = pts[j].y;
+            if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-9) + xi)) {
+              inside = !inside;
+            }
+          }
+          if (inside) return 0;
+          let minD = Infinity;
+          for (let i = 0; i < 4; i++) {
+            const a = pts[i], b = pts[(i + 1) % 4];
+            const dx = b.x - a.x, dy = b.y - a.y;
+            const len2 = dx * dx + dy * dy || 1e-9;
+            const t = clamp(((px - a.x) * dx + (py - a.y) * dy) / len2, 0, 1);
+            const d = Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+            if (d < minD) minD = d;
+          }
+          return minD;
+        }
+
+        function detectQuadWithTapSeed(rgbaData, w, h, highDetail, seed, origDet) {
+          const n = w * h;
+          const aspect = w / Math.max(1, h);
+          const gray = new Uint8Array(n);
+          const sat = new Uint8Array(n);
+          for (let i = 0, p = 0; i < n; i++, p += 4) {
+            const r = rgbaData[p], g = rgbaData[p + 1], b = rgbaData[p + 2];
+            gray[i] = (r * 77 + g * 150 + b * 29) >> 8;
+            const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            sat[i] = maxC > 0 ? (((maxC - minC) * 255) / (maxC + 24)) | 0 : 0;
+          }
+
+          // 1. 取外圍 4% 桌面邊界基準色
+          const bw = Math.max(2, Math.floor(Math.min(w, h) * 0.04));
+          const histR = new Int32Array(256), histG2 = new Int32Array(256), histB = new Int32Array(256);
+          let borderCnt = 0;
+          for (let y = 0; y < h; y++) {
+            const by = y < bw || y >= h - bw;
+            for (let x = 0; x < w; x++) {
+              if (by || x < bw || x >= w - bw) {
+                const p = (y * w + x) * 4;
+                histR[rgbaData[p]]++; histG2[rgbaData[p + 1]]++; histB[rgbaData[p + 2]]++;
+                borderCnt++;
+              }
+            }
+          }
+          const medHist = (hist, tot) => {
+            const mid = tot >> 1;
+            let s = 0;
+            for (let v = 0; v < 256; v++) { s += hist[v]; if (s >= mid) return v; }
+            return 128;
+          };
+          const medR = medHist(histR, borderCnt);
+          const medG = medHist(histG2, borderCnt);
+          const medB = medHist(histB, borderCnt);
+          const mSum = medR + medG + medB + 24;
+          const mCr = medR / mSum, mCg = medG / mSum, mCb = medB / mSum;
+
+          // 2. 在點擊座標取樣陰影紙面（取 65%~90% 較亮像素，自動避開黑色字跡筆畫）
+          const tx = clamp(Math.round(seed.x * (w - 1)), 0, w - 1);
+          const ty = clamp(Math.round(seed.y * (h - 1)), 0, h - 1);
+          const rad = Math.max(4, Math.round(Math.min(w, h) * 0.045));
+          const patch = [];
+          for (let yy = Math.max(0, ty - rad); yy <= Math.min(h - 1, ty + rad); yy++) {
+            for (let xx = Math.max(0, tx - rad); xx <= Math.min(w - 1, tx + rad); xx++) {
+              const idx = yy * w + xx;
+              const p = idx * 4;
+              patch.push({ r: rgbaData[p], g: rgbaData[p + 1], b: rgbaData[p + 2], l: gray[idx], s: sat[idx] });
+            }
+          }
+          patch.sort((a, b) => a.l - b.l);
+          const pStart = Math.floor(patch.length * 0.65);
+          const pEnd = Math.max(pStart + 1, Math.floor(patch.length * 0.90));
+          let sR = 0, sG = 0, sB = 0, sL = 0, sSat = 0, sCnt = 0;
+          for (let k = pStart; k < pEnd; k++) {
+            sR += patch[k].r; sG += patch[k].g; sB += patch[k].b; sL += patch[k].l; sSat += patch[k].s; sCnt++;
+          }
+          sR /= sCnt; sG /= sCnt; sB /= sCnt; sL /= sCnt; sSat /= sCnt;
+          const sSum = sR + sG + sB + 24;
+          const sCr = sR / sSum, sCg = sG / sSum, sCb = sB / sSum;
+
+          const seedDeskDist = Math.hypot((sR - medR) * 0.55, (sG - medG) * 0.70, (sB - medB) * 0.55);
+          const seedDeskChroma = (Math.abs(sCr - mCr) + Math.abs(sCg - mCg) + Math.abs(sCb - mCb)) * 380;
+          if (seedDeskDist < 7 && seedDeskChroma < 10) return origDet;
+
+          // 3. 同時估測畫面中原本亮部紙面參考色
+          const smoothGray = boxBlur3x3U8(gray, w, h);
+          const rawPaper = new Uint8Array(n);
+          for (let i = 0; i < n; i++) {
+            const v = smoothGray[i] - sat[i];
+            rawPaper[i] = v > 0 ? v : 0;
+          }
+          const paperThresh = Math.max(45, computeOtsuThreshold(rawPaper) * 0.96);
+          let litR = 0, litG = 0, litB = 0, litL = 0, litSat = 0, litCnt = 0;
+          for (let i = 0, p = 0; i < n; i++, p += 4) {
+            if (rawPaper[i] >= paperThresh) {
+              litR += rgbaData[p]; litG += rgbaData[p + 1]; litB += rgbaData[p + 2];
+              litL += gray[i]; litSat += sat[i]; litCnt++;
+            }
+          }
+          let hasLit = false, litCr = 0.333, litCg = 0.333, litCb = 0.333, maxLitSat = 70;
+          if (litCnt > n * 0.035) {
+            hasLit = true;
+            litR /= litCnt; litG /= litCnt; litB /= litCnt; litL /= litCnt; litSat /= litCnt;
+            const lSum = litR + litG + litB + 24;
+            litCr = litR / lSum; litCg = litG / lSum; litCb = litB / lSum;
+            maxLitSat = Math.max(68, litSat + 36);
+          }
+
+          // 4. 建立「陰影紙張＋亮部紙張」融合遮罩（遇桌面邊界自動停止）
+          const unifiedMask = new Uint8Array(n);
+          const maxSeedSat = Math.max(76, sSat + 36);
+          const minSeedDist = Math.max(28, seedDeskDist * 0.88);
+          for (let i = 0, p = 0; i < n; i++, p += 4) {
+            const r = rgbaData[p], g = rgbaData[p + 1], b = rgbaData[p + 2];
+            const ps = r + g + b + 24;
+            const cr = r / ps, cg = g / ps, cb = b / ps;
+
+            const dd = Math.hypot((r - medR) * 0.55, (g - medG) * 0.70, (b - medB) * 0.55);
+            const cdDesk = (Math.abs(cr - mCr) + Math.abs(cg - mCg) + Math.abs(cb - mCb)) * 380;
+
+            const ds = Math.hypot((r - sR) * 0.55, (g - sG) * 0.70, (b - sB) * 0.55);
+            const cdSeed = (Math.abs(cr - sCr) + Math.abs(cg - sCg) + Math.abs(cb - sCb)) * 380;
+
+            let isPaper = false;
+            if (sat[i] <= maxSeedSat) {
+              if (ds <= minSeedDist && cdSeed <= 50 && (ds < dd * 1.04 || cdSeed < cdDesk * 0.78)) {
+                isPaper = true;
+              } else if (gray[i] >= sL * 0.86 && cdSeed <= 52 && (dd > Math.max(14, seedDeskDist * 0.72) || cdDesk > 18)) {
+                isPaper = true;
+              }
+            }
+            if (!isPaper && hasLit && sat[i] <= maxLitSat) {
+              const dl = Math.hypot((r - litR) * 0.55, (g - litG) * 0.70, (b - litB) * 0.55);
+              const cdLit = (Math.abs(cr - litCr) + Math.abs(cg - litCg) + Math.abs(cb - litCb)) * 380;
+              if (dl < dd * 0.94 && cdLit <= 48 && gray[i] >= litL * 0.52) {
+                isPaper = true;
+              }
+            }
+            if (isPaper) unifiedMask[i] = 1;
+          }
+
+          const closedMask = morphCloseBinary(unifiedMask, w, h, highDetail ? 6 : 5);
+          const resList = extractQuadFromBinaryMask(closedMask, w, h);
+
+          let seedBest = null, seedBestScore = -Infinity;
+          if (resList && resList.length) {
+            for (let cIdx = 0; cIdx < resList.length; cIdx++) {
+              const res = resList[cIdx];
+              const rawNorm = orderCorners(res.raw.map(pt => ({ x: pt.x / w, y: pt.y / h })));
+              const evalQuad = res.isPerspective
+                ? rawNorm
+                : fitParallelogramInBounds(orderCorners(res.para.map(pt => ({ x: pt.x / w, y: pt.y / h }))), 1.0);
+              if (!isReasonableDocQuad(rawNorm, aspect) || !isReasonableDocQuad(evalQuad, aspect)) continue;
+              if (workerPointDistToQuad(seed.x, seed.y, evalQuad) > 0.045) continue;
+
+              // 驗證四邊與桌面的邊界落差（避免吞進桌面）
+              let visibleEdges = 0, verifiedEdges = 0, contrastSum = 0;
+              for (let s = 0; s < 4; s++) {
+                const a = rawNorm[s], b = rawNorm[(s + 1) % 4];
+                const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+                if (mx < 0.02 || mx > 0.98 || my < 0.02 || my > 0.98) continue;
+                visibleEdges++;
+                const ex = (b.x - a.x) * w, ey = (b.y - a.y) * h;
+                const len = Math.hypot(ex, ey) || 1;
+                const nx = -ey / len, ny = ex / len;
+                let stepSum = 0, cnt = 0;
+                for (let t = 0.2; t <= 0.81; t += 0.2) {
+                  const px = (a.x + (b.x - a.x) * t) * w, py = (a.y + (b.y - a.y) * t) * h;
+                  const ixIn = clamp(Math.round(px + nx * 4), 0, w - 1), iyIn = clamp(Math.round(py + ny * 4), 0, h - 1);
+                  const ixOut = clamp(Math.round(px - nx * 4), 0, w - 1), iyOut = clamp(Math.round(py - ny * 4), 0, h - 1);
+                  const pIn = (iyIn * w + ixIn) * 4, pOut = (iyOut * w + ixOut) * 4;
+                  const step = Math.hypot(
+                    rgbaData[pIn] - rgbaData[pOut],
+                    rgbaData[pIn + 1] - rgbaData[pOut + 1],
+                    rgbaData[pIn + 2] - rgbaData[pOut + 2]
+                  );
+                  stepSum += step; cnt++;
+                }
+                if (cnt > 0) {
+                  const avgS = stepSum / cnt;
+                  contrastSum += avgS;
+                  if (avgS >= 6.5) verifiedEdges++;
+                }
+              }
+              if (visibleEdges > 0 && verifiedEdges < (visibleEdges >= 2 ? 2 : 1)) continue;
+
+              const area = quadArea(evalQuad);
+              const score = (contrastSum / Math.max(1, visibleEdges)) * (0.55 + Math.min(area, 0.90)) * (res.isPerspective ? 1.06 : 1.0);
+              if (score > seedBestScore) {
+                seedBestScore = score;
+                seedBest = {
+                  area,
+                  corners: res.isPerspective ? scaleQuadInBounds(evalQuad, 0.988) : fitParallelogramInBounds(evalQuad, 0.986)
+                };
+              }
+            }
+          }
+
+          if (seedBest) {
+            if (!origDet || !origDet.found || !origDet.corners) {
+              return { found: true, corners: seedBest.corners };
+            }
+            const origDist = workerPointDistToQuad(seed.x, seed.y, origDet.corners);
+            if (origDist > 0.045 || seedBest.area > quadArea(origDet.corners) * 1.12) {
+              return { found: true, corners: seedBest.corners };
+            }
+            return origDet;
+          }
+
+          if (origDet && origDet.found && origDet.corners) {
+            if (workerPointDistToQuad(seed.x, seed.y, origDet.corners) > 0.05) {
+              return { found: false, corners: null };
+            }
+          }
+          return origDet;
+        }
+
+        const _origDetectDocForSeed = detectDocumentCorners;
+        detectDocumentCorners = function(rgbaData, w, h, highDetail) {
+          const origDet = _origDetectDocForSeed(rgbaData, w, h, highDetail);
+          if (!currentTapSeed) return origDet;
+          return detectQuadWithTapSeed(rgbaData, w, h, highDetail, currentTapSeed, origDet);
+        };
+
+        const _origWorkerMsgForSeed = self.onmessage;
+        self.onmessage = (e) => {
+          if (e.data && ('tapSeed' in e.data)) {
+            currentTapSeed = e.data.tapSeed || null;
+          }
+          return _origWorkerMsgForSeed(e);
+        };
+      `;
+
+      const _prevWorkerOnMessage = visionWorker.onmessage;
+      visionWorker.terminate();
+      const _seedWorker = new Worker(URL.createObjectURL(new Blob([_tapSeedWorkerCode], { type: 'application/javascript' })));
+      visionWorkerBusy = false;
+
+      _seedWorker.onmessage = (e) => {
+        const msg = e.data;
+        if (msg && msg.type === 'visionResult' && _tapLock && currentView === 'camera') {
+          const now = performance.now();
+          if (now <= _tapLock.until && msg.diff <= 16) {
+            if (msg.found && msg.corners && !isPointNearQuad(_tapLock.x, _tapLock.y, msg.corners, 0.05)) {
+              msg.found = false;
+              msg.corners = null;
+              liveDetectedCorners = cloneCorners(SAFE_INSET_CORNERS);
+            }
+          }
+        }
+        if (_prevWorkerOnMessage) _prevWorkerOnMessage(e);
+      };
+
+      visionWorker.postMessage = (msg, transfer) => {
+        if (msg && (msg.type === 'visionTick' || msg.type === 'detectHigh')) {
+          const activeSeed = (_tapLock && currentView === 'camera' && performance.now() <= _tapLock.until)
+            ? { x: _tapLock.x, y: _tapLock.y }
+            : null;
+          msg = { ...msg, tapSeed: activeSeed };
+        }
+        if (transfer) _seedWorker.postMessage(msg, transfer);
+        else _seedWorker.postMessage(msg);
+      };
+
+      const _origDetectHighForSeed = detectHighDetailAsync;
+      detectHighDetailAsync = async function (sourceBitmap, sw, sh) {
+        const det = await _origDetectHighForSeed(sourceBitmap, sw, sh);
+        if (det && det.found && det.corners && _tapLock && currentView === 'camera' && performance.now() <= _tapLock.until) {
+          if (!isPointNearQuad(_tapLock.x, _tapLock.y, det.corners, 0.05)) {
+            return { found: false, corners: null };
+          }
+        }
+        return det;
+      };
+
+      cameraStage.addEventListener('pointerdown', () => {
+        if (currentView !== 'camera' || !startOverlay.classList.contains('hidden')) return;
+        pendingJumpCorners = null;
+        pendingJumpFrames = 0;
+        lastVisionTime = 0;
+      });
+
     })();
   </script>
 </body>
