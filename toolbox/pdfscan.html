@@ -11370,6 +11370,435 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         if (_prevAntiFlickerMsg) _prevAntiFlickerMsg(e);
       };
 
+  // =====================================================
+      // 無字陰影區點擊強化：全頁文字兜底 + 雙島合併尋邊 + 防手震寬限
+      // =====================================================
+      const _pageTextProbeCanvas = document.createElement('canvas');
+      _pageTextProbeCanvas.width = 160;
+      _pageTextProbeCanvas.height = 224;
+      const _pageTextProbeCtx = _pageTextProbeCanvas.getContext('2d', { willReadFrequently: true });
+
+      function probeAnyTextOnPage() {
+        if (video.readyState < 2 || video.videoWidth === 0) return false;
+        const { sx, sy, sw, sh } = getCameraA4CropRect();
+        if (!sw || !sh) return false;
+        const w = 160, h = 224, n = w * h;
+        _pageTextProbeCtx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+        const d = _pageTextProbeCtx.getImageData(0, 0, w, h).data;
+        const gray = new Uint8Array(n);
+        const hist = new Int32Array(256);
+        for (let i = 0, p = 0; i < n; i++, p += 4) {
+          const l = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
+          gray[i] = l;
+          hist[l]++;
+        }
+        let acc = 0, p82 = 200;
+        const t82 = (n * 0.82) | 0;
+        for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= t82) { p82 = v; break; } }
+        if (p82 < 55) return false;
+
+        let textRows = 0, textCols = 0;
+        for (let y = 6; y < h - 6; y += 2) {
+          const row = y * w;
+          let run = 0, rowRuns = 0;
+          for (let x = 6; x < w - 6; x++) {
+            const idx = row + x;
+            const local = (gray[idx - 4] + gray[idx + 4] + gray[idx - w * 4] + gray[idx + w * 4]) >> 2;
+            const isInk = (local - gray[idx] >= Math.max(14, local * 0.16)) && gray[idx] < p82 * 0.85;
+            if (isInk) run++;
+            else if (run > 0) { if (run <= 10) rowRuns++; run = 0; }
+          }
+          if (rowRuns >= 4) textRows++;
+        }
+        for (let x = 6; x < w - 6; x += 2) {
+          let run = 0, colRuns = 0;
+          for (let y = 6; y < h - 6; y++) {
+            const idx = y * w + x;
+            const local = (gray[idx - 4] + gray[idx + 4] + gray[idx - w * 4] + gray[idx + w * 4]) >> 2;
+            const isInk = (local - gray[idx] >= Math.max(14, local * 0.16)) && gray[idx] < p82 * 0.85;
+            if (isInk) run++;
+            else if (run > 0) { if (run <= 10) colRuns++; run = 0; }
+          }
+          if (colRuns >= 4) textCols++;
+        }
+        return textRows >= 4 || textCols >= 4;
+      }
+
+      const _tapUnionWorkerCode = (typeof _tapSeedWorkerCode !== 'undefined' ? _tapSeedWorkerCode : workerCode) + `
+        function extractUnionQuadWithTap(mask, w, h, tx, ty) {
+          const n = w * h;
+          const visited = new Uint8Array(n);
+          const queue = new Int32Array(n);
+          const comps = [];
+
+          for (let y = 1; y < h - 1; y += 2) {
+            for (let x = 1; x < w - 1; x += 2) {
+              const startIdx = y * w + x;
+              if (!mask[startIdx] || visited[startIdx]) continue;
+              let head = 0, tail = 0, sumX = 0, sumY = 0, cornersHit = 0, nearTap = false;
+              queue[tail++] = startIdx;
+              visited[startIdx] = 1;
+              while (head < tail) {
+                const cur = queue[head++];
+                const cy = Math.floor(cur / w), cx = cur - cy * w;
+                sumX += cx; sumY += cy;
+                if (Math.abs(cx - tx) <= 6 && Math.abs(cy - ty) <= 6) nearTap = true;
+                if (cx === 0 && cy === 0) cornersHit |= 1;
+                else if (cx === w - 1 && cy === 0) cornersHit |= 2;
+                else if (cx === 0 && cy === h - 1) cornersHit |= 4;
+                else if (cx === w - 1 && cy === h - 1) cornersHit |= 8;
+                if (cx > 0 && mask[cur - 1] && !visited[cur - 1]) { visited[cur - 1] = 1; queue[tail++] = cur - 1; }
+                if (cx + 1 < w && mask[cur + 1] && !visited[cur + 1]) { visited[cur + 1] = 1; queue[tail++] = cur + 1; }
+                if (cy > 0 && mask[cur - w] && !visited[cur - w]) { visited[cur - w] = 1; queue[tail++] = cur - w; }
+                if (cy + 1 < h && mask[cur + w] && !visited[cur + w]) { visited[cur + w] = 1; queue[tail++] = cur + w; }
+              }
+              const areaRatio = tail / n;
+              if (areaRatio < 0.005 || areaRatio > 0.94) continue;
+              if (cornersHit === 15 && areaRatio > 0.86) continue;
+              const meanX = (sumX / tail) / w, meanY = (sumY / tail) / h;
+              const centerBias = 1 - Math.min(0.6, Math.hypot(meanX - 0.5, meanY - 0.5));
+              comps.push({ pixels: queue.slice(0, tail), areaRatio, score: tail * centerBias, nearTap });
+            }
+          }
+          if (!comps.length) return null;
+
+          let mainComp = null, tapComp = null;
+          for (let i = 0; i < comps.length; i++) {
+            const c = comps[i];
+            if (c.areaRatio >= 0.04 && (!mainComp || c.score > mainComp.score)) mainComp = c;
+            if (c.nearTap && (!tapComp || c.pixels.length > tapComp.pixels.length)) tapComp = c;
+          }
+          if (!mainComp) mainComp = tapComp;
+          if (!mainComp) return null;
+
+          const compMask = new Uint8Array(n);
+          for (let i = 0; i < mainComp.pixels.length; i++) compMask[mainComp.pixels[i]] = 1;
+          if (tapComp && tapComp !== mainComp) {
+            for (let i = 0; i < tapComp.pixels.length; i++) compMask[tapComp.pixels[i]] = 1;
+          }
+
+          const boundary = [];
+          for (let y = 0; y < h; y++) {
+            const row = y * w;
+            for (let x = 0; x < w; x++) {
+              const idx = row + x;
+              if (!compMask[idx]) continue;
+              if (x === 0 || x === w - 1 || y === 0 || y === h - 1 ||
+                  !compMask[idx - 1] || !compMask[idx + 1] || !compMask[idx - w] || !compMask[idx + w]) {
+                boundary.push({ x, y });
+              }
+            }
+          }
+          if (boundary.length < 20) return null;
+          const hull = convexHull(boundary);
+          if (hull.length < 4) return null;
+
+          const approx = hull.slice();
+          while (approx.length > 4) {
+            let minA = Infinity, minIdx = 0;
+            const m = approx.length;
+            for (let i = 0; i < m; i++) {
+              const p0 = approx[(i - 1 + m) % m], p1 = approx[i], p2 = approx[(i + 1) % m];
+              const a = Math.abs((p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y));
+              if (a < minA) { minA = a; minIdx = i; }
+            }
+            approx.splice(minIdx, 1);
+          }
+          const ordered = orderCorners(approx);
+          const out = [{ raw: ordered, para: buildParallelogramFromQuad(ordered), isPerspective: false }];
+          const perspQuad = reconstructPerspectiveQuadFromHull(hull, boundary, w, h);
+          if (perspQuad) out.push({ raw: perspQuad, para: perspQuad, isPerspective: true });
+          return out;
+        }
+
+        detectQuadWithTapSeed = function(rgbaData, w, h, highDetail, seed, origDet) {
+          const n = w * h;
+          const aspect = w / Math.max(1, h);
+          const gray = new Uint8Array(n);
+          const sat = new Uint8Array(n);
+          for (let i = 0, p = 0; i < n; i++, p += 4) {
+            const r = rgbaData[p], g = rgbaData[p + 1], b = rgbaData[p + 2];
+            gray[i] = (r * 77 + g * 150 + b * 29) >> 8;
+            const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            sat[i] = maxC > 0 ? (((maxC - minC) * 255) / (maxC + 24)) | 0 : 0;
+          }
+
+          const bw = Math.max(2, Math.floor(Math.min(w, h) * 0.04));
+          const histR = new Int32Array(256), histG2 = new Int32Array(256), histB = new Int32Array(256);
+          let borderCnt = 0;
+          for (let y = 0; y < h; y++) {
+            const by = y < bw || y >= h - bw;
+            for (let x = 0; x < w; x++) {
+              if (by || x < bw || x >= w - bw) {
+                const p = (y * w + x) * 4;
+                histR[rgbaData[p]]++; histG2[rgbaData[p + 1]]++; histB[rgbaData[p + 2]]++;
+                borderCnt++;
+              }
+            }
+          }
+          const medHist = (hist, tot) => {
+            const mid = tot >> 1;
+            let s = 0;
+            for (let v = 0; v < 256; v++) { s += hist[v]; if (s >= mid) return v; }
+            return 128;
+          };
+          const medR = medHist(histR, borderCnt), medG = medHist(histG2, borderCnt), medB = medHist(histB, borderCnt);
+          const mSum = medR + medG + medB + 24;
+          const mCr = medR / mSum, mCg = medG / mSum, mCb = medB / mSum;
+
+          const tx = clamp(Math.round(seed.x * (w - 1)), 0, w - 1);
+          const ty = clamp(Math.round(seed.y * (h - 1)), 0, h - 1);
+          const rad = Math.max(4, Math.round(Math.min(w, h) * 0.045));
+          const patch = [];
+          for (let yy = Math.max(0, ty - rad); yy <= Math.min(h - 1, ty + rad); yy++) {
+            for (let xx = Math.max(0, tx - rad); xx <= Math.min(w - 1, tx + rad); xx++) {
+              const idx = yy * w + xx, p = idx * 4;
+              patch.push({ r: rgbaData[p], g: rgbaData[p + 1], b: rgbaData[p + 2], l: gray[idx], s: sat[idx] });
+            }
+          }
+          patch.sort((a, b) => a.l - b.l);
+          const pStart = Math.floor(patch.length * 0.65);
+          const pEnd = Math.max(pStart + 1, Math.floor(patch.length * 0.90));
+          let sR = 0, sG = 0, sB = 0, sL = 0, sSat = 0, sCnt = 0;
+          for (let k = pStart; k < pEnd; k++) {
+            sR += patch[k].r; sG += patch[k].g; sB += patch[k].b; sL += patch[k].l; sSat += patch[k].s; sCnt++;
+          }
+          sR /= sCnt; sG /= sCnt; sB /= sCnt; sL /= sCnt; sSat /= sCnt;
+          const sSum = sR + sG + sB + 24;
+          const sCr = sR / sSum, sCg = sG / sSum, sCb = sB / sSum;
+
+          const seedDeskDist = Math.hypot((sR - medR) * 0.55, (sG - medG) * 0.70, (sB - medB) * 0.55);
+          const seedDeskChroma = (Math.abs(sCr - mCr) + Math.abs(sCg - mCg) + Math.abs(sCb - mCb)) * 380;
+          if (seedDeskDist < 6 && seedDeskChroma < 9) {
+            if (origDet && origDet.found && origDet.corners && workerPointDistToQuad(seed.x, seed.y, origDet.corners) > 0.05) {
+              return { found: false, corners: null };
+            }
+            return origDet;
+          }
+
+          const smoothGray = boxBlur3x3U8(gray, w, h);
+          const rawPaper = new Uint8Array(n);
+          for (let i = 0; i < n; i++) {
+            const v = smoothGray[i] - sat[i];
+            rawPaper[i] = v > 0 ? v : 0;
+          }
+          const paperThresh = Math.max(45, computeOtsuThreshold(rawPaper) * 0.96);
+          let litR = 0, litG = 0, litB = 0, litL = 0, litSat = 0, litCnt = 0;
+          for (let i = 0, p = 0; i < n; i++, p += 4) {
+            if (rawPaper[i] >= paperThresh) {
+              litR += rgbaData[p]; litG += rgbaData[p + 1]; litB += rgbaData[p + 2];
+              litL += gray[i]; litSat += sat[i]; litCnt++;
+            }
+          }
+          let hasLit = false, litCr = 0.333, litCg = 0.333, litCb = 0.333, maxLitSat = 70;
+          if (litCnt > n * 0.035) {
+            hasLit = true;
+            litR /= litCnt; litG /= litCnt; litB /= litCnt; litL /= litCnt; litSat /= litCnt;
+            const lSum = litR + litG + litB + 24;
+            litCr = litR / lSum; litCg = litG / lSum; litCb = litB / lSum;
+            maxLitSat = Math.max(70, litSat + 38);
+          }
+
+          const unifiedMask = new Uint8Array(n);
+          const maxSeedSat = Math.max(82, sSat + 40);
+          const minSeedDist = Math.max(32, seedDeskDist * 0.96);
+          const vx = hasLit ? (litR - sR) : 0, vy = hasLit ? (litG - sG) : 0, vz = hasLit ? (litB - sB) : 0;
+          const vLen2 = vx * vx + vy * vy + vz * vz;
+
+          for (let i = 0, p = 0; i < n; i++, p += 4) {
+            const r = rgbaData[p], g = rgbaData[p + 1], b = rgbaData[p + 2];
+            const ps = r + g + b + 24;
+            const cr = r / ps, cg = g / ps, cb = b / ps;
+
+            const dd = Math.hypot((r - medR) * 0.55, (g - medG) * 0.70, (b - medB) * 0.55);
+            const cdDesk = (Math.abs(cr - mCr) + Math.abs(cg - mCg) + Math.abs(cb - mCb)) * 380;
+            const ds = Math.hypot((r - sR) * 0.55, (g - sG) * 0.70, (b - sB) * 0.55);
+            const cdSeed = (Math.abs(cr - sCr) + Math.abs(cg - sCg) + Math.abs(cb - sCb)) * 380;
+
+            let isPaper = false;
+            if (sat[i] <= maxSeedSat) {
+              if (ds <= minSeedDist && cdSeed <= 56 && (ds < dd * 1.10 || cdSeed < cdDesk * 0.80)) {
+                isPaper = true;
+              } else if (gray[i] >= sL * 0.82 && cdSeed <= 56 && (dd > Math.max(12, seedDeskDist * 0.65) || cdDesk > 16)) {
+                isPaper = true;
+              } else if (hasLit && vLen2 > 25 && sat[i] <= Math.max(maxSeedSat, maxLitSat)) {
+                const t = clamp(((r - sR) * vx + (g - sG) * vy + (b - sB) * vz) / vLen2, 0, 1);
+                const dLine = Math.hypot((r - (sR + vx * t)) * 0.55, (g - (sG + vy * t)) * 0.70, (b - (sB + vz * t)) * 0.55);
+                if (dLine <= 24 && dLine < dd * 0.90) isPaper = true;
+              }
+            }
+            if (!isPaper && hasLit && sat[i] <= maxLitSat) {
+              const dl = Math.hypot((r - litR) * 0.55, (g - litG) * 0.70, (b - litB) * 0.55);
+              const cdLit = (Math.abs(cr - litCr) + Math.abs(cg - litCg) + Math.abs(cb - litCb)) * 380;
+              if (dl < dd * 0.95 && cdLit <= 50 && gray[i] >= litL * 0.48) isPaper = true;
+            }
+            if (isPaper) unifiedMask[i] = 1;
+          }
+
+          const closedMask = morphCloseBinary(unifiedMask, w, h, highDetail ? 6 : 5);
+          const resList = extractUnionQuadWithTap(closedMask, w, h, tx, ty);
+
+          let seedBest = null, seedBestScore = -Infinity;
+          if (resList && resList.length) {
+            for (let cIdx = 0; cIdx < resList.length; cIdx++) {
+              const res = resList[cIdx];
+              const rawNorm = orderCorners(res.raw.map(pt => ({ x: pt.x / w, y: pt.y / h })));
+              const evalQuad = res.isPerspective
+                ? rawNorm
+                : fitParallelogramInBounds(orderCorners(res.para.map(pt => ({ x: pt.x / w, y: pt.y / h }))), 1.0);
+              if (!isReasonableDocQuad(rawNorm, aspect) || !isReasonableDocQuad(evalQuad, aspect)) continue;
+              if (workerPointDistToQuad(seed.x, seed.y, evalQuad) > 0.05) continue;
+
+              let visibleEdges = 0, verifiedEdges = 0, contrastSum = 0;
+              for (let s = 0; s < 4; s++) {
+                const a = rawNorm[s], b = rawNorm[(s + 1) % 4];
+                const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+                if (mx < 0.02 || mx > 0.98 || my < 0.02 || my > 0.98) continue;
+                visibleEdges++;
+                const ex = (b.x - a.x) * w, ey = (b.y - a.y) * h;
+                const len = Math.hypot(ex, ey) || 1;
+                const nx = -ey / len, ny = ex / len;
+                let stepSum = 0, cnt = 0;
+                for (let t = 0.2; t <= 0.81; t += 0.2) {
+                  const px = (a.x + (b.x - a.x) * t) * w, py = (a.y + (b.y - a.y) * t) * h;
+                  const ixIn = clamp(Math.round(px + nx * 4), 0, w - 1), iyIn = clamp(Math.round(py + ny * 4), 0, h - 1);
+                  const ixOut = clamp(Math.round(px - nx * 4), 0, w - 1), iyOut = clamp(Math.round(py - ny * 4), 0, h - 1);
+                  const pIn = (iyIn * w + ixIn) * 4, pOut = (iyOut * w + ixOut) * 4;
+                  stepSum += Math.hypot(rgbaData[pIn] - rgbaData[pOut], rgbaData[pIn + 1] - rgbaData[pOut + 1], rgbaData[pIn + 2] - rgbaData[pOut + 2]);
+                  cnt++;
+                }
+                if (cnt > 0) {
+                  const avgS = stepSum / cnt;
+                  contrastSum += avgS;
+                  if (avgS >= 6.0) verifiedEdges++;
+                }
+              }
+              if (visibleEdges > 0 && verifiedEdges < (visibleEdges >= 2 ? 2 : 1)) continue;
+
+              const area = quadArea(evalQuad);
+              const score = (contrastSum / Math.max(1, visibleEdges)) * (0.55 + Math.min(area, 0.92)) * (res.isPerspective ? 1.06 : 1.0);
+              if (score > seedBestScore) {
+                seedBestScore = score;
+                seedBest = {
+                  area,
+                  corners: res.isPerspective ? scaleQuadInBounds(evalQuad, 0.988) : fitParallelogramInBounds(evalQuad, 0.986)
+                };
+              }
+            }
+          }
+
+          if (seedBest) {
+            if (!origDet || !origDet.found || !origDet.corners) return { found: true, corners: seedBest.corners };
+            const origDist = workerPointDistToQuad(seed.x, seed.y, origDet.corners);
+            if (origDist > 0.045 || seedBest.area > quadArea(origDet.corners) * 1.10) {
+              return { found: true, corners: seedBest.corners };
+            }
+            return origDet;
+          }
+
+          if (origDet && origDet.found && origDet.corners && workerPointDistToQuad(seed.x, seed.y, origDet.corners) > 0.05) {
+            return { found: false, corners: null };
+          }
+          return origDet;
+        };
+      `;
+
+      const _baseVisionOnMessage = (typeof _prevWorkerOnMessage !== 'undefined') ? _prevWorkerOnMessage : visionWorker.onmessage;
+      if (typeof _seedWorker !== 'undefined') _seedWorker.terminate();
+      visionWorker.terminate();
+
+      const _seedWorkerV2 = new Worker(URL.createObjectURL(new Blob([_tapUnionWorkerCode], { type: 'application/javascript' })));
+      visionWorkerBusy = false;
+
+      let _tapCreatedAt = 0;
+      let _v2MissedQuadStreak = 0;
+      let _v2LastPageTextProbe = 0;
+      let _v2PageHasText = false;
+
+      _seedWorkerV2.onmessage = (e) => {
+        const msg = e.data;
+        if (msg && msg.type === 'visionResult' && currentView === 'camera') {
+          const now = performance.now();
+          let forwardMsg = msg;
+
+          // 1. 抗手震保護：剛點完螢幕的 450ms 內，不被指尖觸碰震動誤清點擊記憶或退回 MOVING
+          if (_tapLock && now - _tapCreatedAt < 450 && msg.diff > 4) {
+            forwardMsg = { ...forwardMsg, diff: 3.5 };
+          }
+
+          // 2. 防閃滅容錯
+          if (autoCropEnabled && autoEnabled) {
+            if (forwardMsg.found || !liveHasQuad) {
+              _v2MissedQuadStreak = 0;
+            } else if (liveHasQuad) {
+              if (typeof _lastTickSkippedBorders !== 'undefined' && _lastTickSkippedBorders) {
+                quadLockCounter = Math.min(18, quadLockCounter + 1);
+              } else if (forwardMsg.diff <= 8 && _v2MissedQuadStreak < 10) {
+                _v2MissedQuadStreak++;
+                quadLockCounter = Math.max(quadLockCounter + 1, 17);
+              }
+            }
+          }
+
+          // 3. 點擊點切在現有框外時：若沒抓到新全框，立刻把綠框放寬成全幅，絕不死卡舊半邊框
+          if (_tapLock && now <= _tapLock.until && forwardMsg.diff <= 16) {
+            if (forwardMsg.found && forwardMsg.corners && !isPointNearQuad(_tapLock.x, _tapLock.y, forwardMsg.corners, 0.05)) {
+              forwardMsg = { ...forwardMsg, found: false, corners: null };
+            }
+            if (!forwardMsg.found && !isPointNearQuad(_tapLock.x, _tapLock.y, liveDetectedCorners, 0.05)) {
+              liveDetectedCorners = cloneCorners(SAFE_INSET_CORNERS);
+            }
+
+            // 4. 點在無文字的陰影時：只要整頁某處有文字，一樣放行轉綠圈（純白紙仍會攔下）
+            if (forwardMsg.textChecked && !forwardMsg.rawHasText && !_tapLocalHasText) {
+              if (now - _v2LastPageTextProbe > 240) {
+                _v2LastPageTextProbe = now;
+                _v2PageHasText = probeAnyTextOnPage();
+              }
+              if (_v2PageHasText) {
+                forwardMsg = { ...forwardMsg, rawHasText: true };
+              }
+            }
+          }
+
+          if (_baseVisionOnMessage) _baseVisionOnMessage({ data: forwardMsg });
+          return;
+        }
+        if (_baseVisionOnMessage) _baseVisionOnMessage(e);
+      };
+
+      visionWorker.postMessage = (msg, transfer) => {
+        if (msg && (msg.type === 'visionTick' || msg.type === 'detectHigh')) {
+          const activeSeed = (_tapLock && currentView === 'camera' && performance.now() <= _tapLock.until)
+            ? { x: _tapLock.x, y: _tapLock.y }
+            : null;
+          msg = { ...msg, tapSeed: activeSeed };
+        }
+        if (transfer) _seedWorkerV2.postMessage(msg, transfer);
+        else _seedWorkerV2.postMessage(msg);
+      };
+
+      cameraStage.addEventListener('pointerdown', (e) => {
+        if (currentView !== 'camera' || !startOverlay.classList.contains('hidden')) return;
+        const rect = cameraStage.getBoundingClientRect();
+        if (rect.width < 20 || rect.height < 20) return;
+        const nx = clamp((e.clientX - rect.left) / rect.width, 0.05, 0.95);
+        const ny = clamp((e.clientY - rect.top) / rect.height, 0.05, 0.95);
+
+        _tapCreatedAt = performance.now();
+        _v2LastPageTextProbe = _tapCreatedAt;
+        _v2PageHasText = !_tapLocalHasText ? probeAnyTextOnPage() : true;
+        _v2MissedQuadStreak = 0;
+
+        if (autoCropEnabled && !isPointNearQuad(nx, ny, liveDetectedCorners, 0.03)) {
+          liveDetectedCorners = cloneCorners(SAFE_INSET_CORNERS);
+        }
+        pendingJumpCorners = null;
+        pendingJumpFrames = 0;
+        lastVisionTime = 0;
+      });
+
     })();
   </script>
 </body>
