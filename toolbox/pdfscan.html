@@ -1215,7 +1215,49 @@
     .editor-filmstrip-row .filmstrip { flex: 1; min-width: 0; }
     .quick-cam-key { flex: 0 0 60px; border-radius: var(--radius-sm); }
     .quick-cam-key svg { width: 28px; height: 28px; }
-  
+  /* 補光燈低光提醒燈（無多餘文字，僅按鍵右上角指示燈閃爍） */
+    @keyframes torchLampPulse {
+      0%, 100% { background: #e6a23c; border-color: #6b4810; }
+      50% { background: #5a4218; border-color: #241a08; }
+    }
+    .mech-key.has-lamp.torch-lowlight:not(.active):not(:disabled)::after {
+      background: #e6a23c;
+      border-color: #6b4810;
+      box-shadow: inset 0 1px 0 rgba(255, 250, 220, 0.7);
+      animation: torchLampPulse 1.1s ease-in-out infinite;
+    }
+
+    /* 底片列分割標籤（點擊即可刪除） */
+    .split-divider {
+      flex: 0 0 22px;
+      height: 60px;
+      border-radius: 3px;
+      border: 1px dashed var(--brass);
+      background: linear-gradient(180deg, #352c1b 0%, #241e13 100%);
+      color: var(--brass);
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 0;
+      box-shadow: inset 0 1px 0 rgba(255, 245, 215, 0.14), 0 2px 4px rgba(0, 0, 0, 0.5);
+    }
+    .split-divider svg {
+      width: 13px;
+      height: 13px;
+    }
+    .split-divider:hover {
+      background: linear-gradient(180deg, #4a231e 0%, #331814 100%);
+      border-color: var(--vermilion-hi);
+      color: #f4b6ae;
+    }
+
+    @media (max-width: 400px) {
+      .primary-tools-left { gap: 4px; }
+      .primary-tools-left .mech-key { min-width: 42px; padding: 0 4px; }
+      .export-lever-btn { min-width: 68px; padding: 0 10px; }
+    }
   
   </style>
 </head>
@@ -8398,8 +8440,191 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         scheduleLightboxRender();
       }, { passive: false });
 
+  // =====================================================
+      // 補光燈按鍵 + 低光提醒燈
       // =====================================================
-      // HIGH-RESOLUTION PDF EXPORT (Full 2480px JPEG Direct Bytes)
+      const btnTorch = document.createElement('button');
+      btnTorch.id = 'btnTorch';
+      btnTorch.className = 'mech-key has-lamp';
+      btnTorch.disabled = true;
+      btnTorch.setAttribute('aria-label', 'Fill Light');
+      btnTorch.innerHTML = `
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18h6" />
+          <path d="M10 21h4" />
+          <path d="M12 2v2" />
+          <path d="M5 6l1.5 1.5" />
+          <path d="M19 6l-1.5 1.5" />
+          <path d="M8.5 14.5C7 13.3 6 11.7 6 9.8a6 6 0 1 1 12 0c0 1.9-1 3.5-2.5 4.7-.4.3-.5.7-.5 1.2v.3H9v-.3c0-.5-.1-.9-.5-1.2z" />
+        </svg>
+        <span class="key-label">補光</span>
+      `;
+      btnCamMore.parentElement.insertBefore(btnTorch, btnCamMore);
+
+      let torchOn = false;
+      let torchSupported = false;
+      let lastTorchTrack = null;
+      let lowLightSuggested = false;
+
+      const lumaProbeCanvas = document.createElement('canvas');
+      lumaProbeCanvas.width = 24;
+      lumaProbeCanvas.height = 24;
+      const lumaProbeCtx = lumaProbeCanvas.getContext('2d', { willReadFrequently: true });
+
+      function updateTorchUI() {
+        btnTorch.disabled = !torchSupported;
+        btnTorch.classList.toggle('active', torchOn && torchSupported);
+        btnTorch.classList.toggle('torch-lowlight', torchSupported && !torchOn && lowLightSuggested);
+      }
+
+      function syncTorchCapability() {
+        const track = currentStream?.getVideoTracks?.()[0] || null;
+        if (track !== lastTorchTrack) {
+          lastTorchTrack = track;
+          torchOn = false;
+          torchSupported = Boolean(track && track.getCapabilities && track.getCapabilities().torch);
+          lowLightSuggested = false;
+          updateTorchUI();
+        }
+      }
+
+      video.addEventListener('playing', syncTorchCapability);
+      syncTorchCapability();
+
+      btnTorch.addEventListener('click', async () => {
+        const track = currentStream?.getVideoTracks?.()[0];
+        if (!track || !torchSupported) return;
+        const nextState = !torchOn;
+        try {
+          await track.applyConstraints({ advanced: [{ torch: nextState }] });
+          torchOn = nextState;
+          if (torchOn) lowLightSuggested = false;
+          updateTorchUI();
+          playTone(torchOn ? 740 : 540, 0.04, 0.07);
+        } catch (err) {
+          torchSupported = false;
+          torchOn = false;
+          updateTorchUI();
+        }
+      });
+
+      setInterval(() => {
+        if (currentView !== 'camera' || !torchSupported || torchOn || video.readyState < 2 || video.videoWidth === 0) {
+          if (lowLightSuggested) {
+            lowLightSuggested = false;
+            updateTorchUI();
+          }
+          return;
+        }
+        try {
+          lumaProbeCtx.drawImage(video, 0, 0, 24, 24);
+          const data = lumaProbeCtx.getImageData(0, 0, 24, 24).data;
+          let sum = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            sum += (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+          }
+          const avgLuma = sum / (24 * 24);
+          if (!lowLightSuggested && avgLuma < 68) {
+            lowLightSuggested = true;
+            updateTorchUI();
+          } else if (lowLightSuggested && avgLuma > 88) {
+            lowLightSuggested = false;
+            updateTorchUI();
+          }
+        } catch (e) {}
+      }, 450);
+
+      // =====================================================
+      // 分割標籤按鍵 + 底片列可點擊標籤
+      // =====================================================
+      const btnSplitTag = document.createElement('button');
+      btnSplitTag.id = 'btnSplitTag';
+      btnSplitTag.className = 'mech-key has-lamp';
+      btnSplitTag.setAttribute('aria-label', 'Split PDF After Page');
+      btnSplitTag.innerHTML = `
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v3M12 10.5v3M12 18v3" />
+          <path d="M9 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4" />
+          <path d="M15 5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4" />
+        </svg>
+        <span class="key-label">分割</span>
+      `;
+      btnDeletePage.parentElement.insertBefore(btnSplitTag, btnDeletePage);
+
+      function getTargetSplitIdx() {
+        if (scannedPages.length < 2) return -1;
+        return selectedPageIdx >= scannedPages.length - 1 ? selectedPageIdx - 1 : selectedPageIdx;
+      }
+
+      function syncSplitButtonUI() {
+        const idx = getTargetSplitIdx();
+        btnSplitTag.disabled = idx < 0;
+        btnSplitTag.classList.toggle('active', idx >= 0 && Boolean(scannedPages[idx]?.splitAfter));
+      }
+
+      btnSplitTag.addEventListener('click', () => {
+        const idx = getTargetSplitIdx();
+        if (idx < 0) return;
+        scannedPages[idx].splitAfter = !scannedPages[idx].splitAfter;
+        playTone(scannedPages[idx].splitAfter ? 820 : 520, 0.05, 0.08);
+        syncSplitButtonUI();
+        renderFilmstrips();
+      });
+
+      const _origSyncEditorControls = syncEditorControls;
+      syncEditorControls = function () {
+        _origSyncEditorControls();
+        syncSplitButtonUI();
+      };
+
+      function injectSplitDividers(container) {
+        const tiles = Array.from(container.querySelectorAll('.thumb-tile'));
+        for (let i = 0; i < tiles.length; i++) {
+          const p = scannedPages[i];
+          if (!p) continue;
+          if (i === scannedPages.length - 1) {
+            p.splitAfter = false;
+            continue;
+          }
+          if (p.splitAfter) {
+            const divider = document.createElement('button');
+            divider.type = 'button';
+            divider.className = 'split-divider';
+            divider.setAttribute('aria-label', 'Remove Split Tag');
+            divider.innerHTML = `
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="7" cy="7" r="2.2" />
+                <circle cx="7" cy="17" r="2.2" />
+                <line x1="20" y1="5" x2="8.8" y2="15.4" />
+                <line x1="14.5" y1="12.5" x2="20" y2="19" />
+                <line x1="8.8" y1="8.6" x2="12" y2="11.5" />
+              </svg>
+            `;
+            divider.addEventListener('click', (e) => {
+              e.stopPropagation();
+              p.splitAfter = false;
+              playTone(480, 0.04, 0.06);
+              syncSplitButtonUI();
+              renderFilmstrips();
+            });
+            tiles[i].after(divider);
+          }
+        }
+      }
+
+      const _origRenderFilmstrips = renderFilmstrips;
+      renderFilmstrips = function () {
+        _origRenderFilmstrips();
+        if (dragState) return;
+        injectSplitDividers(camFilmstrip);
+        injectSplitDividers(editorFilmstrip);
+        const selTile = editorFilmstrip.querySelectorAll('.thumb-tile')[selectedPageIdx];
+        if (selTile) selTile.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        syncSplitButtonUI();
+      };
+
+      // =====================================================
+      // HIGH-RESOLUTION PDF EXPORT (支援依分割標籤輸出多個獨立 PDF)
       // =====================================================
       btnExportPdf.addEventListener('click', async () => {
         if (scannedPages.length === 0) return;
@@ -8408,55 +8633,75 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
 
         try {
           const { jsPDF } = window.jspdf;
-          let doc = null;
-
+          const groups = [];
+          let currentGroup = [];
           for (let i = 0; i < scannedPages.length; i++) {
-            const p = scannedPages[i];
-            if (p._procPromise) await p._procPromise;
-            if (p._procDirty || !p.processedBlob) {
-              await processPage(p, { encodeBlob: true });
+            currentGroup.push(scannedPages[i]);
+            if (scannedPages[i].splitAfter && i < scannedPages.length - 1) {
+              groups.push(currentGroup);
+              currentGroup = [];
             }
-
-            const jpgBytes = new Uint8Array(await p.processedBlob.arrayBuffer());
-            const imgW = p.processedWidth;
-            const imgH = p.processedHeight;
-
-            let fmt, orientation;
-            if (p.pageFormat === 'a4-p') {
-              fmt = 'a4'; orientation = 'p';
-            } else if (p.pageFormat === 'a4-l') {
-              fmt = 'a4'; orientation = 'l';
-            } else if (p.pageFormat === 'square') {
-              fmt = [210, 210]; orientation = 'p';
-            } else {
-              const ratio = imgW / imgH;
-              if (ratio >= 1) {
-                const wMm = 297, hMm = Math.max(60, Math.round(wMm / ratio));
-                fmt = [wMm, hMm]; orientation = wMm >= hMm ? 'l' : 'p';
-              } else {
-                const wMm = 210, hMm = Math.max(60, Math.round(wMm / ratio));
-                fmt = [wMm, hMm]; orientation = 'p';
-              }
-            }
-
-            if (i === 0) {
-              doc = new jsPDF({ orientation, unit: 'mm', format: fmt, compress: true });
-            } else {
-              doc.addPage(fmt, orientation);
-            }
-
-            const pageW = doc.internal.pageSize.getWidth();
-            const pageH = doc.internal.pageSize.getHeight();
-            const fit = Math.min(pageW / imgW, pageH / imgH);
-            const drawW = imgW * fit, drawH = imgH * fit;
-            const x = (pageW - drawW) / 2, y = (pageH - drawH) / 2;
-
-            doc.addImage(jpgBytes, 'JPEG', x, y, drawW, drawH, undefined, 'NONE');
           }
+          if (currentGroup.length > 0) groups.push(currentGroup);
 
           const now = new Date();
-          const name = `MONO_SCAN_${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}.pdf`;
-          doc.save(name);
+          const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+
+          for (let g = 0; g < groups.length; g++) {
+            const pages = groups[g];
+            let doc = null;
+
+            for (let i = 0; i < pages.length; i++) {
+              const p = pages[i];
+              if (p._procPromise) await p._procPromise;
+              if (p._procDirty || !p.processedBlob) {
+                await processPage(p, { encodeBlob: true });
+              }
+
+              const jpgBytes = new Uint8Array(await p.processedBlob.arrayBuffer());
+              const imgW = p.processedWidth;
+              const imgH = p.processedHeight;
+
+              let fmt, orientation;
+              if (p.pageFormat === 'a4-p') {
+                fmt = 'a4'; orientation = 'p';
+              } else if (p.pageFormat === 'a4-l') {
+                fmt = 'a4'; orientation = 'l';
+              } else if (p.pageFormat === 'square') {
+                fmt = [210, 210]; orientation = 'p';
+              } else {
+                const ratio = imgW / imgH;
+                if (ratio >= 1) {
+                  const wMm = 297, hMm = Math.max(60, Math.round(wMm / ratio));
+                  fmt = [wMm, hMm]; orientation = wMm >= hMm ? 'l' : 'p';
+                } else {
+                  const wMm = 210, hMm = Math.max(60, Math.round(wMm / ratio));
+                  fmt = [wMm, hMm]; orientation = 'p';
+                }
+              }
+
+              if (i === 0) {
+                doc = new jsPDF({ orientation, unit: 'mm', format: fmt, compress: true });
+              } else {
+                doc.addPage(fmt, orientation);
+              }
+
+              const pageW = doc.internal.pageSize.getWidth();
+              const pageH = doc.internal.pageSize.getHeight();
+              const fit = Math.min(pageW / imgW, pageH / imgH);
+              const drawW = imgW * fit, drawH = imgH * fit;
+              const x = (pageW - drawW) / 2, y = (pageH - drawH) / 2;
+
+              doc.addImage(jpgBytes, 'JPEG', x, y, drawW, drawH, undefined, 'NONE');
+            }
+
+            const suffix = groups.length > 1 ? `_${pad2(g + 1)}` : '';
+            doc.save(`MONO_SCAN_${stamp}${suffix}.pdf`);
+            if (g < groups.length - 1) {
+              await new Promise(r => setTimeout(r, 260));
+            }
+          }
+
           playTone(1180, 0.14, 0.15);
           showToast();
         } catch (err) {
