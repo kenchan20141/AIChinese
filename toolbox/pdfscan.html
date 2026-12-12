@@ -8995,8 +8995,9 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
       `;
       btnDeletePage.parentElement.insertBefore(btnSplitTag, btnDeletePage);
 
-   function getTargetSplitIdx() {
-        return scannedPages.length - 1;
+ function getTargetSplitIdx() {
+        if (scannedPages.length === 0) return -1;
+        return clamp(selectedPageIdx, 0, scannedPages.length - 1);
       }
 
       function syncSplitButtonUI() {
@@ -9013,9 +9014,6 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         playTone(added ? 820 : 520, 0.05, 0.08);
         syncSplitButtonUI();
         renderFilmstrips();
-        if (added) {
-          editorFilmstrip.scrollLeft = editorFilmstrip.scrollWidth;
-        }
       });
 
       const _origSyncEditorControls = syncEditorControls;
@@ -9028,7 +9026,9 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         const tiles = Array.from(container.querySelectorAll('.thumb-tile'));
         for (let i = 0; i < tiles.length; i++) {
           const p = scannedPages[i];
-          if (!p || !p.splitAfter) continue;
+          if (!p) continue;
+          tiles[i]._pageRef = p;
+          if (!p.splitAfter) continue;
           const divider = document.createElement('button');
           divider.type = 'button';
           divider.className = 'split-divider';
@@ -9053,13 +9053,111 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         }
       }
 
+      // 支援頁面跨過分割標籤拖曳排序（包括拖到最後一個標籤的後面）
+      let _splitDrag = null;
+
+      beginTileDrag = function (startIdx, container, inEditor, clientX, clientY) {
+        const tiles = Array.from(container.querySelectorAll('.thumb-tile'));
+        const sourceTile = tiles[startIdx];
+        if (!sourceTile || !scannedPages[startIdx]) return;
+
+        playTone(620, 0.04, 0.06);
+        if (navigator.vibrate) try { navigator.vibrate(14); } catch (e) {}
+
+        const ghost = document.createElement('div');
+        ghost.className = 'drag-ghost';
+        const gImg = document.createElement('img');
+        gImg.src = scannedPages[startIdx].thumbUrl;
+        ghost.appendChild(gImg);
+        ghost.style.left = `${clientX}px`;
+        ghost.style.top = `${clientY}px`;
+        document.body.appendChild(ghost);
+
+        sourceTile.classList.add('drag-placeholder');
+        _splitDrag = {
+          movingTile: sourceTile,
+          container,
+          inEditor,
+          ghost,
+          selectedPageObj: scannedPages[selectedPageIdx]
+        };
+      };
+
+      window.addEventListener('pointermove', (e) => {
+        if (!_splitDrag) return;
+        e.preventDefault();
+        const { movingTile, container, ghost } = _splitDrag;
+        ghost.style.left = `${e.clientX}px`;
+        ghost.style.top = `${e.clientY}px`;
+
+        const cRect = container.getBoundingClientRect();
+        if (e.clientX < cRect.left + 36) container.scrollLeft -= 10;
+        else if (e.clientX > cRect.right - 36) container.scrollLeft += 10;
+
+        const items = Array.from(container.children).filter(
+          el => el.classList.contains('thumb-tile') || el.classList.contains('split-divider')
+        );
+        const curPos = items.indexOf(movingTile);
+        if (curPos < 0) return;
+
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (item === movingTile) continue;
+          const r = item.getBoundingClientRect();
+          const mid = r.left + r.width * 0.5;
+          if (i > curPos && e.clientX >= mid) {
+            item.after(movingTile);
+            break;
+          } else if (i < curPos && e.clientX <= mid) {
+            item.before(movingTile);
+            break;
+          }
+        }
+
+        let nIdx = 1;
+        Array.from(container.children).forEach((el) => {
+          if (el.classList.contains('thumb-tile')) {
+            const badge = el.querySelector('.thumb-index');
+            if (badge) badge.textContent = pad2(nIdx++);
+          }
+        });
+      }, { passive: false });
+
+      function endSplitTileDrag() {
+        if (!_splitDrag) return;
+        const { container, ghost, inEditor, selectedPageObj } = _splitDrag;
+        ghost.remove();
+        container.querySelectorAll('.thumb-tile').forEach(t => t.classList.remove('drag-placeholder'));
+
+        const newPages = [];
+        Array.from(container.children).forEach((el) => {
+          if (el.classList.contains('thumb-tile') && el._pageRef) {
+            el._pageRef.splitAfter = false;
+            newPages.push(el._pageRef);
+          } else if (el.classList.contains('split-divider') && newPages.length > 0) {
+            newPages[newPages.length - 1].splitAfter = true;
+          }
+        });
+
+        if (newPages.length === scannedPages.length) {
+          scannedPages = newPages;
+          const nextSel = scannedPages.indexOf(selectedPageObj);
+          selectedPageIdx = nextSel >= 0 ? nextSel : 0;
+        }
+        _splitDrag = null;
+        renderFilmstrips();
+        if (inEditor) syncEditorControls();
+      }
+
+      window.addEventListener('pointerup', endSplitTileDrag);
+      window.addEventListener('pointercancel', endSplitTileDrag);
+
       const _origRenderFilmstrips = renderFilmstrips;
       renderFilmstrips = function () {
+        if (dragState || _splitDrag) return;
         _origRenderFilmstrips();
-        if (dragState) return;
         injectSplitDividers(camFilmstrip);
         injectSplitDividers(editorFilmstrip);
-        camFilmstrip.scrollLeft = camFilmstrip.scrollWidth;
         const selTile = editorFilmstrip.querySelectorAll('.thumb-tile')[selectedPageIdx];
         if (selTile) selTile.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
         syncSplitButtonUI();
