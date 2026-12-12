@@ -9709,11 +9709,36 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
 
         const track = currentStream?.getVideoTracks?.()[0];
         if (track && track.applyConstraints) {
+          const caps = track.getCapabilities ? track.getCapabilities() : {};
+          const modes = Array.isArray(caps.focusMode) ? caps.focusMode : [];
+          const canCont = modes.includes('continuous');
+          const canSingle = modes.includes('single-shot');
+
+          const triggerFallbackAF = () => {
+            if (canSingle && canCont) {
+              track.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] })
+                .then(() => {
+                  setTimeout(() => {
+                    if (track.readyState === 'live') {
+                      track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+                    }
+                  }, 350);
+                })
+                .catch(() => {});
+            } else if (canCont) {
+              track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+            }
+          };
+
+          const poiConstraint = canCont
+            ? { pointsOfInterest: [{ x: nx, y: ny }], focusMode: 'continuous' }
+            : { pointsOfInterest: [{ x: nx, y: ny }] };
+
           try {
-            track.applyConstraints({
-              advanced: [{ pointsOfInterest: [{ x: nx, y: ny }], focusMode: 'continuous' }]
-            }).catch(() => {});
-          } catch (err) {}
+            track.applyConstraints({ advanced: [poiConstraint] }).catch(triggerFallbackAF);
+          } catch (err) {
+            triggerFallbackAF();
+          }
         }
       });
 
