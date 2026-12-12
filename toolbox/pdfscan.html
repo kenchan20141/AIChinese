@@ -9714,6 +9714,167 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         }
       };
 
+
+      const MAIN_CAM_STORE_KEY = 'mono_verified_main_cam_v1';
+
+      function scoreMainLensHardware(track) {
+        if (!track) return -9999;
+        const label = (track.label || '').toLowerCase();
+        let score = 0;
+
+        if (isAuxRearLabel(label)) score -= 900;
+        if (isMainHintLabel(label)) score += 180;
+
+        const caps = track.getCapabilities ? track.getCapabilities() : {};
+        const hasContAF = Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous');
+        const hasManualAF = Array.isArray(caps.focusMode) && caps.focusMode.includes('manual');
+        const hasFocusDist = Boolean(caps.focusDistance && typeof caps.focusDistance.max === 'number');
+
+        // 1x 主鏡頭核心光學特徵：具備連續自動對焦與對焦距離（廣角/微距多為定焦）
+        if (hasContAF) score += 320;
+        else score -= 260;
+        if (hasManualAF) score += 60;
+        if (hasFocusDist) score += 240;
+
+        // 閃光燈支援（多數僅主鏡頭綁定 torch）
+        if (caps.torch === true) score += 180;
+
+        // 縮放倍率下限（若 < 0.95 代表明顯是 0.5x/0.6x 超廣角鏡）
+        if (caps.zoom && typeof caps.zoom.min === 'number') {
+          if (caps.zoom.min < 0.95) score -= 450;
+          else if (caps.zoom.min <= 1.08) score += 140;
+        }
+
+        // 感光元件像素與比例（剔除 2MP/5MP 微距或景深鏡）
+        const maxW = caps.width?.max || 0;
+        const maxH = caps.height?.max || 0;
+        if (maxW && maxH) {
+          const mp = (maxW * maxH) / 1e6;
+          if (mp < 7) score -= 650;
+          else score += Math.min(180, mp * 8);
+          const ratio = Math.max(maxW, maxH) / Math.min(maxW, maxH);
+          if (Math.abs(ratio - 4 / 3) < 0.08) score += 80;
+        }
+        return score;
+      }
+
+      resolveAndOpenNormalRearCamera = async function () {
+        const idealRes = {
+          aspectRatio: { ideal: 4 / 3 },
+          width: { ideal: 2560 },
+          height: { ideal: 1920 },
+          frameRate: { ideal: 30, max: 60 }
+        };
+
+        // 1. 若本次已解析出鏡頭列表，直接開啟選定的那顆
+        if (rearLensResolved && rearDevices.length > 0 && rearDevices[rearDeviceIdx]) {
+          await openStreamWithConstraints({
+            deviceId: { exact: rearDevices[rearDeviceIdx].deviceId },
+            ...idealRes
+          });
+          return;
+        }
+
+        // 2. 優先嘗試上次驗證並記住的真正主鏡頭 ID（避免重複偵測）
+        let savedCamId = '';
+        try { savedCamId = localStorage.getItem(MAIN_CAM_STORE_KEY) || ''; } catch (e) {}
+
+        if (savedCamId) {
+          try {
+            await openStreamWithConstraints({ deviceId: { exact: savedCamId }, ...idealRes });
+            const t = currentStream?.getVideoTracks?.()?.[0];
+            if (scoreMainLensHardware(t) >= 350) {
+              const all = await navigator.mediaDevices.enumerateDevices();
+              const nonFront = all.filter(d => d.kind === 'videoinput' && !isFrontLabel(d.label || ''));
+              const mainOnly = nonFront.filter(d => !isAuxRearLabel(d.label || ''));
+              rearDevices = mainOnly.length > 0 ? mainOnly : nonFront;
+              const idx = rearDevices.findIndex(d => d.deviceId === savedCamId);
+              rearDeviceIdx = idx >= 0 ? idx : 0;
+              rearLensResolved = true;
+              return;
+            }
+          } catch (e) {
+            try { localStorage.removeItem(MAIN_CAM_STORE_KEY); } catch (err) {}
+          }
+        }
+
+        // 3. 首次偵測：先取得權限與初始串流，再用真實硬體光學能力評分
+        await openStreamWithConstraints({ facingMode: { ideal: 'environment' }, ...idealRes });
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+
+        const allDevices = await navigator.mediaDevices.enumerateDevices();
+        const videoInputs = allDevices.filter(d => d.kind === 'videoinput');
+        const nonFront = videoInputs.filter(d => !isFrontLabel(d.label || ''));
+        const mainOnly = nonFront.filter(d => !isAuxRearLabel(d.label || ''));
+        const pool = mainOnly.length > 0 ? mainOnly : (nonFront.length > 0 ? nonFront : videoInputs);
+
+        rearDevices = pool
+          .map((dev, idx) => ({ dev, score: scoreRearCandidate(dev, idx) }))
+          .sort((a, b) => b.score - a.score)
+          .map(x => x.dev);
+        rearLensResolved = true;
+
+        const firstTrack = currentStream?.getVideoTracks?.()?.[0];
+        const firstId = firstTrack?.getSettings?.().deviceId;
+        let bestId = firstId;
+        let bestHwScore = scoreMainLensHardware(firstTrack);
+
+        // 若初始鏡頭已是高分真主鏡頭（具備連續AF + 閃光燈 + 高畫素），直接記住並結束
+        if (bestHwScore < 650 && rearDevices.length > 1) {
+          const toTest = rearDevices.filter(d => d.deviceId !== firstId).slice(0, 3);
+          for (const cand of toTest) {
+            try {
+              stopActiveStream();
+              await new Promise(r => setTimeout(r, 70));
+              await openStreamWithConstraints({ deviceId: { exact: cand.deviceId }, ...idealRes });
+              const t = currentStream?.getVideoTracks?.()?.[0];
+              const sc = scoreMainLensHardware(t);
+              if (sc > bestHwScore) {
+                bestHwScore = sc;
+                bestId = cand.deviceId;
+              }
+            } catch (e) {}
+          }
+
+          const finalTrackId = currentStream?.getVideoTracks?.()?.[0]?.getSettings?.().deviceId;
+          if (bestId && finalTrackId !== bestId) {
+            stopActiveStream();
+            await new Promise(r => setTimeout(r, 70));
+            await openStreamWithConstraints({ deviceId: { exact: bestId }, ...idealRes });
+          }
+        }
+
+        const matchedIdx = rearDevices.findIndex(d => d.deviceId === bestId);
+        rearDeviceIdx = matchedIdx >= 0 ? matchedIdx : 0;
+        if (bestId) {
+          try { localStorage.setItem(MAIN_CAM_STORE_KEY, bestId); } catch (e) {}
+        }
+      };
+
+      // 手動在「設定 → 鏡頭」切換鏡頭時，記住你的選擇並維持安全冷卻時間
+      btnCycleLens.addEventListener('click', async (e) => {
+        if (facingMode !== 'environment' || rearDevices.length <= 1) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        rearDeviceIdx = (rearDeviceIdx + 1) % rearDevices.length;
+        const nextId = rearDevices[rearDeviceIdx].deviceId;
+        try {
+          stopActiveStream();
+          await new Promise(r => setTimeout(r, 70));
+          await openStreamWithConstraints({
+            deviceId: { exact: nextId },
+            aspectRatio: { ideal: 4 / 3 },
+            width: { ideal: 2560 },
+            height: { ideal: 1920 },
+            frameRate: { ideal: 30, max: 60 }
+          });
+          layoutCameraStage();
+          visionWorker.postMessage({ type: 'resetMotion', clearCaptured: false });
+          try { localStorage.setItem(MAIN_CAM_STORE_KEY, nextId); } catch (err) {}
+          playTone(680, 0.05, 0.08);
+        } catch (err) {}
+      }, true);
+
       startCamera = async function () {
         camErrorBanner.classList.remove('visible');
         startOverlay.classList.add('dial-booting');
