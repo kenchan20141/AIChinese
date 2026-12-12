@@ -9237,6 +9237,208 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         cameraStage.classList.toggle('is-stabilizing', beaconDot.classList.contains('stabilizing'));
       }).observe(beaconDot, { attributes: true, attributeFilter: ['class'] });
 
+
+
+      // =====================================================
+      // A52 高幀率優化：影像降採樣傳輸 + 分層快取繪製 + 零排版動畫
+      // =====================================================
+      const ringOverlayCanvas = document.createElement('canvas');
+      ringOverlayCanvas.style.cssText =
+        'position:absolute;top:50%;left:50%;width:76px;height:76px;' +
+        'transform:translate(-50%,-50%);pointer-events:none;z-index:5;';
+      cameraStage.appendChild(ringOverlayCanvas);
+      const ringOverlayCtx = ringOverlayCanvas.getContext('2d');
+
+      let lastQuadKey = '';
+      let lastRingKey = '';
+
+      drawCameraOverlay = function () {
+        const w = overlayCanvas.width, h = overlayCanvas.height;
+        if (!w || !h) return;
+        const dpr = w / Math.max(1, cameraStage.clientWidth);
+
+        // 1. 僅在框線座標或狀態變動時重繪大畫布（綠圈轉動期間完全免重繪 73 萬像素）
+        const quadKey = autoCropEnabled
+          ? `${w}x${h}|${liveHasQuad ? 1 : 0}|${scanState}|` +
+            displayCorners.map(c => `${(c.x * 1000) | 0},${(c.y * 1000) | 0}`).join(';')
+          : `${w}x${h}|off`;
+
+        if (quadKey !== lastQuadKey) {
+          lastQuadKey = quadKey;
+          overlayCtx.clearRect(0, 0, w, h);
+
+          if (autoCropEnabled) {
+            const pts = displayCorners.map(c => ({ x: c.x * w, y: c.y * h }));
+            const mainColor = !liveHasQuad
+              ? 'rgba(234, 228, 214, 0.85)'
+              : (scanState === 'MOVING' ? '#cf4837' : '#45a87f');
+
+            overlayCtx.save();
+            overlayCtx.beginPath();
+            overlayCtx.rect(0, 0, w, h);
+            overlayCtx.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < 4; i++) overlayCtx.lineTo(pts[i].x, pts[i].y);
+            overlayCtx.closePath();
+            overlayCtx.fillStyle = liveHasQuad ? 'rgba(10, 10, 8, 0.38)' : 'rgba(10, 10, 8, 0.18)';
+            overlayCtx.fill('evenodd');
+
+            overlayCtx.beginPath();
+            overlayCtx.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < 4; i++) overlayCtx.lineTo(pts[i].x, pts[i].y);
+            overlayCtx.closePath();
+            if (!liveHasQuad) overlayCtx.setLineDash([8 * dpr, 6 * dpr]);
+            overlayCtx.strokeStyle = liveHasQuad ? mainColor : 'rgba(234, 228, 214, 0.55)';
+            overlayCtx.lineWidth = (liveHasQuad ? 2.8 : 1.8) * dpr;
+            overlayCtx.stroke();
+
+            const cLen = (liveHasQuad ? 26 : 18) * dpr;
+            const cornerW = (liveHasQuad ? 5.2 : 3.6) * dpr;
+            overlayCtx.setLineDash([]);
+            overlayCtx.lineCap = 'square';
+            overlayCtx.lineJoin = 'miter';
+
+            const drawCorners = (color, width) => {
+              overlayCtx.strokeStyle = color;
+              overlayCtx.lineWidth = width;
+              for (let i = 0; i < 4; i++) {
+                const prev = pts[(i + 3) % 4], cur = pts[i], next = pts[(i + 1) % 4];
+                const d1 = Math.hypot(prev.x - cur.x, prev.y - cur.y) || 1;
+                const d2 = Math.hypot(next.x - cur.x, next.y - cur.y) || 1;
+                overlayCtx.beginPath();
+                overlayCtx.moveTo(cur.x + ((prev.x - cur.x) / d1) * cLen, cur.y + ((prev.y - cur.y) / d1) * cLen);
+                overlayCtx.lineTo(cur.x, cur.y);
+                overlayCtx.lineTo(cur.x + ((next.x - cur.x) / d2) * cLen, cur.y + ((next.y - cur.y) / d2) * cLen);
+                overlayCtx.stroke();
+              }
+            };
+            drawCorners('rgba(0, 0, 0, 0.55)', cornerW + 2.4 * dpr);
+            drawCorners(mainColor, cornerW);
+            overlayCtx.restore();
+          }
+        }
+
+        // 2. 綠圈與準星獨立在 76×76 小畫布渲染（像素量少 32 倍，滿幀順滑）
+        const rw = Math.max(76, Math.round(76 * dpr));
+        if (ringOverlayCanvas.width !== rw || ringOverlayCanvas.height !== rw) {
+          ringOverlayCanvas.width = rw;
+          ringOverlayCanvas.height = rw;
+          lastRingKey = '';
+        }
+        const progQ = Math.round(stabilizeProgress * 360);
+        const ringKey = `${rw}|${progQ}`;
+        if (ringKey !== lastRingKey) {
+          lastRingKey = ringKey;
+          const cx = rw * 0.5, cy = rw * 0.5;
+          ringOverlayCtx.clearRect(0, 0, rw, rw);
+          ringOverlayCtx.save();
+
+          ringOverlayCtx.strokeStyle = 'rgba(234, 228, 214, 0.38)';
+          ringOverlayCtx.lineWidth = 1 * dpr;
+          const chSize = 8 * dpr;
+          ringOverlayCtx.beginPath();
+          ringOverlayCtx.moveTo(cx - chSize, cy); ringOverlayCtx.lineTo(cx + chSize, cy);
+          ringOverlayCtx.moveTo(cx, cy - chSize); ringOverlayCtx.lineTo(cx, cy + chSize);
+          ringOverlayCtx.stroke();
+
+          if (stabilizeProgress > 0.02) {
+            const ringR = 24 * dpr;
+            ringOverlayCtx.beginPath();
+            ringOverlayCtx.arc(cx, cy, ringR, 0, Math.PI * 2);
+            ringOverlayCtx.strokeStyle = 'rgba(234, 228, 214, 0.22)';
+            ringOverlayCtx.lineWidth = 2 * dpr;
+            ringOverlayCtx.stroke();
+
+            ringOverlayCtx.beginPath();
+            ringOverlayCtx.arc(cx, cy, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * stabilizeProgress);
+            ringOverlayCtx.strokeStyle = '#398968';
+            ringOverlayCtx.lineWidth = 2.8 * dpr;
+            ringOverlayCtx.lineCap = 'butt';
+            ringOverlayCtx.stroke();
+          }
+          ringOverlayCtx.restore();
+        }
+      };
+
+      // 3. 偵測用 Bitmap 直接縮放為 380×538（Worker 內運算尺寸完全不變，但 GPU 傳輸少 13 倍）
+      let canHardwareResizeBitmap = true;
+      dispatchVisionTick = async function () {
+        if (captureInFlight) return;
+        const aw = analysisCanvas.width, ah = analysisCanvas.height;
+        if (aw <= 0 || ah <= 0) return;
+        const { sx, sy, sw, sh } = getCameraA4CropRect();
+        if (!sw || !sh) return;
+
+        visionWorkerBusy = true;
+        try {
+          if (workerHasOffscreen) {
+            let snap;
+            if (canHardwareResizeBitmap) {
+              try {
+                snap = await createImageBitmap(video, sx, sy, sw, sh, {
+                  resizeWidth: 380,
+                  resizeHeight: 538,
+                  resizeQuality: 'low'
+                });
+              } catch (e) {
+                canHardwareResizeBitmap = false;
+                snap = await createImageBitmap(video, sx, sy, sw, sh);
+              }
+            } else {
+              snap = await createImageBitmap(video, sx, sy, sw, sh);
+            }
+            visionWorker.postMessage({
+              type: 'visionTick',
+              bitmap: snap,
+              w: aw,
+              h: ah,
+              detectBorders: autoCropEnabled && autoEnabled,
+              checkMotion: autoEnabled && scanState !== 'IDLE' && scanState !== 'COOLDOWN',
+              checkDuplicate: autoEnabled && scanState === 'STABILIZING',
+              checkText: autoEnabled && (scanState === 'STABILIZING' || scanState === 'STABILIZING_FIRST')
+            }, [snap]);
+          } else {
+            analysisCtx.drawImage(video, sx, sy, sw, sh, 0, 0, aw, ah);
+            const imgData = analysisCtx.getImageData(0, 0, aw, ah);
+            visionWorker.postMessage({
+              type: 'visionTick',
+              rgbaBuffer: imgData.data.buffer,
+              w: aw,
+              h: ah,
+              detectBorders: autoCropEnabled && autoEnabled,
+              checkMotion: autoEnabled && scanState !== 'IDLE' && scanState !== 'COOLDOWN',
+              checkDuplicate: autoEnabled && scanState === 'STABILIZING',
+              checkText: autoEnabled && (scanState === 'STABILIZING' || scanState === 'STABILIZING_FIRST')
+            }, [imgData.data.buffer]);
+          }
+        } catch (err) {
+          visionWorkerBusy = false;
+        }
+      };
+
+      // 4. 動作指示條改用 GPU scaleY，不再觸發頂部列重新排版
+      motionBarEls.forEach(bar => {
+        bar.style.height = '12px';
+        bar.style.transformOrigin = 'bottom center';
+        bar.style.transform = 'scaleY(0.25)';
+      });
+      let lastMotionBarMask = -1;
+      updateMotionBars = function (diff, isMoving) {
+        const level = clamp(diff / 20, 0, 1);
+        let mask = isMoving ? 32 : 0;
+        for (let i = 0; i < motionBarEls.length; i++) {
+          if (level >= ((i + 1) / motionBarEls.length) * 0.65) mask |= (1 << i);
+        }
+        if (mask === lastMotionBarMask) return;
+        lastMotionBarMask = mask;
+        motionBarEls.forEach((bar, i) => {
+          const active = Boolean(mask & (1 << i));
+          bar.style.transform = `scaleY(${active ? ((4 + i * 2) / 12).toFixed(2) : '0.25'})`;
+          bar.style.background = active
+            ? (isMoving ? 'var(--vermilion-hi)' : 'var(--brass)')
+            : '#2b2b27';
+        });
+      };
+
     })();
   </script>
 </body>
