@@ -11280,6 +11280,96 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         lastVisionTime = 0;
       });
 
+  // =====================================================
+      // 修正「綠框不斷閃爍且不拍照」：消除省電跳幀閃滅 + 短暫掉框容錯
+      // =====================================================
+      let _lastTickSkippedBorders = false;
+      let _waitSkipToggle = 0;
+      let _missedQuadStreak = 0;
+
+      dispatchVisionTick = async function () {
+        if (document.hidden || currentView !== 'camera' || captureInFlight) return;
+        if (!autoEnabled && !autoCropEnabled) return;
+        if (autoEnabled && scanState === 'COOLDOWN') return;
+
+        const aw = analysisCanvas.width, ah = analysisCanvas.height;
+        if (aw <= 0 || ah <= 0) return;
+        const { sx, sy, sw, sh } = getCameraA4CropRect();
+        if (!sw || !sh) return;
+
+        let wantBorders = autoCropEnabled && autoEnabled;
+        if (wantBorders && autoEnabled && scanState === 'WAIT_FOR_MOTION') {
+          _waitSkipToggle = (_waitSkipToggle + 1) & 1;
+          if (_waitSkipToggle === 1) wantBorders = false;
+        }
+        _lastTickSkippedBorders = !wantBorders;
+
+        visionWorkerBusy = true;
+        try {
+          if (workerHasOffscreen) {
+            let snap;
+            if (canHardwareResizeBitmap) {
+              try {
+                snap = await createImageBitmap(video, sx, sy, sw, sh, {
+                  resizeWidth: 380,
+                  resizeHeight: 538,
+                  resizeQuality: 'low'
+                });
+              } catch (e) {
+                canHardwareResizeBitmap = false;
+                snap = await createImageBitmap(video, sx, sy, sw, sh);
+              }
+            } else {
+              snap = await createImageBitmap(video, sx, sy, sw, sh);
+            }
+            visionWorker.postMessage({
+              type: 'visionTick',
+              bitmap: snap,
+              w: aw,
+              h: ah,
+              detectBorders: wantBorders,
+              checkMotion: autoEnabled && scanState !== 'IDLE' && scanState !== 'COOLDOWN',
+              checkDuplicate: autoEnabled && scanState === 'STABILIZING',
+              checkText: autoEnabled && (scanState === 'STABILIZING' || scanState === 'STABILIZING_FIRST')
+            }, [snap]);
+          } else {
+            analysisCtx.drawImage(video, sx, sy, sw, sh, 0, 0, aw, ah);
+            const imgData = analysisCtx.getImageData(0, 0, aw, ah);
+            visionWorker.postMessage({
+              type: 'visionTick',
+              rgbaBuffer: imgData.data.buffer,
+              w: aw,
+              h: ah,
+              detectBorders: wantBorders,
+              checkMotion: autoEnabled && scanState !== 'IDLE' && scanState !== 'COOLDOWN',
+              checkDuplicate: autoEnabled && scanState === 'STABILIZING',
+              checkText: autoEnabled && (scanState === 'STABILIZING' || scanState === 'STABILIZING_FIRST')
+            }, [imgData.data.buffer]);
+          }
+        } catch (err) {
+          visionWorkerBusy = false;
+        }
+      };
+
+      const _activeVisionTarget = (typeof _seedWorker !== 'undefined') ? _seedWorker : visionWorker;
+      const _prevAntiFlickerMsg = _activeVisionTarget.onmessage;
+      _activeVisionTarget.onmessage = (e) => {
+        const msg = e.data;
+        if (msg && msg.type === 'visionResult' && currentView === 'camera' && autoCropEnabled && autoEnabled) {
+          if (msg.found || !liveHasQuad) {
+            _missedQuadStreak = 0;
+          } else if (liveHasQuad) {
+            if (_lastTickSkippedBorders) {
+              quadLockCounter = Math.min(18, quadLockCounter + 1);
+            } else if (msg.diff <= 8 && _missedQuadStreak < 10) {
+              _missedQuadStreak++;
+              quadLockCounter = Math.max(quadLockCounter + 1, 17);
+            }
+          }
+        }
+        if (_prevAntiFlickerMsg) _prevAntiFlickerMsg(e);
+      };
+
     })();
   </script>
 </body>
