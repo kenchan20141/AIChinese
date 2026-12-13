@@ -12598,6 +12598,119 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         };
       })();
 
+  // =====================================================
+      // 一步修訂：消除第一張綠圈中途猶豫與點擊重對焦不拍問題
+      // =====================================================
+      (() => {
+        const _fixPrevSeedMsg = _seedWorkerV2.onmessage;
+        let _fixSteadyTextGrace = 0;
+        let _fixMotionSpikeStreak = 0;
+        let _fixSteadyQuadHold = 0;
+        let _fixTapCommitted = false;
+        let _fixTapGraceUntil = 0;
+
+        _seedWorkerV2.onmessage = (e) => {
+          const msg = e.data;
+          if (!msg || msg.type !== 'visionResult' || currentView !== 'camera') {
+            if (_fixPrevSeedMsg) _fixPrevSeedMsg(e);
+            return;
+          }
+
+          const now = performance.now();
+          const m = { ...msg };
+          const { motionThreshold, stableThreshold } = getMotionThresholds();
+
+          // 1. 使用者已點擊指定對象：延長對焦呼吸保護期（950ms），避免 AF/AE 調整打斷倒數
+          if (_fixTapCommitted) {
+            if (now <= _fixTapGraceUntil) {
+              if (m.diff > 4.5 && m.diff <= 22) {
+                m.diff = Math.min(m.diff, Math.max(3.5, stableThreshold - 0.6));
+              }
+            } else if (m.diff > 18) {
+              _fixTapCommitted = false;
+            }
+            if (m.textChecked && !m.rawHasText && (liveHasQuad || _tapLocalHasText || _v2PageHasText)) {
+              m.rawHasText = true;
+            }
+          }
+
+          // 2. 綠圈倒數期間的單幀防閃斷保護（文字 / 綠框 / 微震）
+          const inStabilizing = autoEnabled && (scanState === 'STABILIZING' || scanState === 'STABILIZING_FIRST');
+          if (inStabilizing) {
+            if (m.textChecked) {
+              if (m.rawHasText) {
+                _fixSteadyTextGrace = 4;
+              } else if (_fixSteadyTextGrace > 0 && m.diff <= motionThreshold) {
+                _fixSteadyTextGrace--;
+                m.rawHasText = true;
+              }
+            }
+
+            if (m.diff > motionThreshold) {
+              _fixMotionSpikeStreak++;
+              if (_fixMotionSpikeStreak === 1 && m.diff < motionThreshold * 1.6) {
+                m.diff = stableThreshold;
+              }
+            } else {
+              _fixMotionSpikeStreak = 0;
+            }
+
+            if (autoCropEnabled && liveHasQuad && !m.found && m.diff <= motionThreshold) {
+              if (_fixSteadyQuadHold < 12) {
+                _fixSteadyQuadHold++;
+                if (quadLockCounter <= 16) quadLockCounter = 17;
+              }
+            } else if (m.found || m.diff > motionThreshold) {
+              _fixSteadyQuadHold = 0;
+            }
+
+            // 緩慢衰減對焦峰值，避免單一噪點幀長期卡住 focusSettled
+            if (focusPeak > 0) focusPeak *= 0.94;
+          } else {
+            _fixSteadyTextGrace = 0;
+            _fixMotionSpikeStreak = 0;
+            _fixSteadyQuadHold = 0;
+          }
+
+          if (_fixPrevSeedMsg) _fixPrevSeedMsg({ data: m });
+
+          if (scanState === 'COOLDOWN' || captureInFlight) {
+            _fixTapCommitted = false;
+            _fixSteadyTextGrace = 0;
+            _fixMotionSpikeStreak = 0;
+            _fixSteadyQuadHold = 0;
+          }
+        };
+
+        cameraStage.addEventListener('pointerdown', (e) => {
+          if (currentView !== 'camera' || !startOverlay.classList.contains('hidden')) return;
+          const rect = cameraStage.getBoundingClientRect();
+          if (rect.width < 20 || rect.height < 20) return;
+
+          const nx = clamp((e.clientX - rect.left) / rect.width, 0.05, 0.95);
+          const ny = clamp((e.clientY - rect.top) / rect.height, 0.05, 0.95);
+          const now = performance.now();
+
+          _fixTapCommitted = true;
+          _fixTapGraceUntil = now + 950;
+          _fixSteadyTextGrace = 4;
+          _fixMotionSpikeStreak = 0;
+          _fixSteadyQuadHold = 0;
+
+          if (autoEnabled && scanState !== 'IDLE' && scanState !== 'COOLDOWN') {
+            textStreak = Math.max(textStreak, 2);
+            liveHasText = true;
+            // 若綠框原本就已經鎖住目標，只預留約 420ms 給點擊對焦穩定，不再重頭等滿 850ms
+            if (liveHasQuad && isPointNearQuad(nx, ny, liveDetectedCorners, 0.05)) {
+              const reqMs = (scanState === 'STABILIZING_FIRST') ? FIRST_STABLE_REQUIRED_MS : STABLE_REQUIRED_MS;
+              stableStartTime = now - Math.max(0, reqMs - 420);
+              focusPeak = 0;
+              focusStableSince = 0;
+            }
+          }
+        });
+      })();
+
     })();
   </script>
 </body>
