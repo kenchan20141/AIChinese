@@ -12599,44 +12599,117 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
       })();
 
 
-// =====================================================
-      // 一步徹底修訂：接管對焦倒數狀態機（消除死區與點擊猶豫）
+      // =====================================================
+      // 一步修訂：極速穩定（0.45s/0.38s）＋微晃暫停不歸零
       // =====================================================
       (() => {
+        const FAST_FIRST_MS = 450; // 第一張只需穩定 0.45 秒
+        const FAST_NEXT_MS  = 380; // 翻頁後只需穩定 0.38 秒
+
         const _fixPrevSeedMsg = _seedWorkerV2.onmessage;
         let _textGrace = 0;
         let _abortStreak = 0;
         let _tapIntent = null;
- 
+        let _lastTickAt = 0;
+        let _lastFallbackTextAt = 0;
+
+        // 同步更新進度圈動畫的秒數基準（保留原省電引擎邏輯）
+        startCameraLoop = function () {
+          if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+          if (_powerLoopTimer) { clearTimeout(_powerLoopTimer); _powerLoopTimer = 0; }
+
+          const tick = (now) => {
+            if (currentView !== 'camera' || document.hidden) {
+              rafId = 0;
+              return;
+            }
+
+            let maxCornerDelta = 0;
+            if (video.readyState >= 2 && video.videoWidth > 0) {
+              const visionInterval = (autoEnabled && scanState === 'WAIT_FOR_MOTION') ? 105 : 60;
+              if (!visionWorkerBusy && !captureInFlight && now - lastVisionTime >= visionInterval) {
+                lastVisionTime = now;
+                dispatchVisionTick();
+              }
+
+              for (let i = 0; i < 4; i++) {
+                const dx = liveDetectedCorners[i].x - displayCorners[i].x;
+                const dy = liveDetectedCorners[i].y - displayCorners[i].y;
+                maxCornerDelta = Math.max(maxCornerDelta, Math.abs(dx), Math.abs(dy));
+                displayCorners[i].x += dx * 0.30;
+                displayCorners[i].y += dy * 0.30;
+              }
+
+              const reqStableMs = (scanState === 'STABILIZING_FIRST') ? FAST_FIRST_MS : FAST_NEXT_MS;
+              if (autoEnabled && (scanState === 'STABILIZING' || scanState === 'STABILIZING_FIRST') && (!autoCropEnabled || liveHasQuad) && liveHasText) {
+                stabilizeProgress = clamp((now - stableStartTime) / reqStableMs, 0, 1);
+              } else {
+                stabilizeProgress = 0;
+              }
+              drawCameraOverlay();
+            }
+
+            const needFullHz =
+              stabilizeProgress > 0 ||
+              maxCornerDelta > 0.0012 ||
+              scanState === 'MOVING' ||
+              scanState === 'STABILIZING' ||
+              scanState === 'STABILIZING_FIRST';
+
+            if (needFullHz) {
+              rafId = requestAnimationFrame(tick);
+            } else {
+              rafId = 0;
+              _powerLoopTimer = setTimeout(() => {
+                _powerLoopTimer = 0;
+                if (currentView === 'camera' && !document.hidden) {
+                  rafId = requestAnimationFrame(tick);
+                }
+              }, 90);
+            }
+          };
+
+          rafId = requestAnimationFrame(tick);
+        };
+
         _seedWorkerV2.onmessage = (e) => {
           const msg = e.data;
           if (!msg || msg.type !== 'visionResult' || currentView !== 'camera') {
             if (_fixPrevSeedMsg) _fixPrevSeedMsg(e);
             return;
           }
- 
-          if (!autoEnabled || (scanState !== 'STABILIZING' && scanState !== 'STABILIZING_FIRST')) {
+
+          if (!autoEnabled || scanState === 'IDLE' || scanState === 'COOLDOWN') {
             _textGrace = 0;
             _abortStreak = 0;
-            if (scanState === 'MOVING' || scanState === 'COOLDOWN') _tapIntent = null;
+            _lastTickAt = 0;
+            if (scanState === 'COOLDOWN') _tapIntent = null;
             if (_fixPrevSeedMsg) _fixPrevSeedMsg(e);
             return;
           }
- 
+
           const now = performance.now();
+          const dt = _lastTickAt ? clamp(now - _lastTickAt, 16, 150) : 60;
+          _lastTickAt = now;
+
           const m = { ...msg };
           const rawDiff = m.diff;
-          const { motionThreshold, stableThreshold } = getMotionThresholds();
- 
-          // 點擊後 1.1 秒內保護 AF/AE 亮度與焦距呼吸，避免底層清掉 _tapLock
+          const sens = Number(sensitivitySlider.value);
+
+          // 手持友善門檻：微抖不誤判為翻頁，也不會卡在 MOVING 進不了對焦
+          const pageTurnDiff    = Math.max(12.0, 27.0 - sens * 1.3);   // 預設6約 19.2
+          const enterStableDiff = Math.max(7.5,  16.5 - sens * 0.8);   // 預設6約 11.7
+          const readyDiff       = Math.max(8.5,  18.5 - sens * 0.85);  // 預設6約 13.4
+          const hardAbortDiff   = Math.max(16.0, pageTurnDiff * 1.35); // 預設6約 25.9
+
           const isPostTap = Boolean(_tapIntent && now <= _tapIntent.graceUntil);
-          if (isPostTap && m.diff <= 32) {
-            m.diff = Math.min(m.diff, Math.max(3.0, stableThreshold - 0.5));
-          } else if (_tapIntent && now > _tapIntent.graceUntil && rawDiff > 18) {
+          if (isPostTap && m.diff <= 34) {
+            m.diff = Math.min(m.diff, Math.max(3.0, enterStableDiff - 1.5));
+          } else if (_tapIntent && now > _tapIntent.graceUntil && rawDiff > pageTurnDiff) {
             _tapIntent = null;
           }
- 
-          // 暫時讓底層只更新框線與文字偵測，不讓它用舊邏輯偷重設倒數
+
+          // 暫停舊版狀態機，只讓底層更新綠框與文字分數
           const curState = scanState;
           scanState = 'IDLE';
           try {
@@ -12644,133 +12717,150 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
           } finally {
             scanState = curState;
           }
- 
-          const effectiveDiff = (isPostTap && rawDiff <= 32)
-            ? Math.min(rawDiff, Math.max(3.0, stableThreshold - 0.5))
+
+          const effectiveDiff = (isPostTap && rawDiff <= 34)
+            ? Math.min(rawDiff, Math.max(3.0, enterStableDiff - 1.5))
             : rawDiff;
- 
-          updateMotionBars(effectiveDiff, effectiveDiff > motionThreshold);
- 
-          // 1. 放寬手持穩定門檻，消滅 6.4~11.4 轉滿不拍的死區
-          const hardAbortDiff = Math.max(13.5, motionThreshold * 1.25);
-          const readyDiff = Math.max(9.5, stableThreshold * 1.5);
- 
-          // 2. 綠框一致化：只要螢幕上綠框還亮著 (liveHasQuad)，就不再因計數 < 15 中途偷停
+
+          if (scanState === 'WAIT_FOR_MOTION') {
+            stabilizeProgress = 0;
+            focusPeak = 0; focusStableBase = 0; smoothSharpness = 0; focusStableSince = 0;
+            _textGrace = 0; _abortStreak = 0;
+            updateMotionBars(effectiveDiff, effectiveDiff > pageTurnDiff);
+            if (effectiveDiff > pageTurnDiff) setAutoScanState('MOVING');
+            return;
+          }
+
+          if (scanState === 'MOVING') {
+            stabilizeProgress = 0;
+            focusPeak = 0; focusStableBase = 0; smoothSharpness = 0; focusStableSince = 0;
+            _textGrace = 0; _abortStreak = 0;
+            updateMotionBars(effectiveDiff, effectiveDiff > enterStableDiff);
+            if (effectiveDiff <= enterStableDiff) {
+              setAutoScanState('STABILIZING');
+              stableStartTime = now;
+              const s = m.sharpness || 0;
+              smoothSharpness = s; focusPeak = s; focusStableBase = s; focusStableSince = now;
+            }
+            return;
+          }
+
+          // 以下為 STABILIZING / STABILIZING_FIRST
+          updateMotionBars(effectiveDiff, effectiveDiff > pageTurnDiff);
+
           if (isPostTap && _tapIntent.wasGreen && autoCropEnabled && !liveHasQuad) {
             liveHasQuad = true;
             quadLockCounter = 18;
           }
           const quadReady = !autoCropEnabled || liveHasQuad;
- 
-          // 3. 文字防閃斷：點擊後直接採信使用者意圖；未點擊時容忍 5 幀閃爍
+
+          // 文字偵測：只要 1 幀有字就立即起跑；微晃模糊時改用全頁備援並給予 8 幀寬限
           if (_tapIntent) {
             liveHasText = true;
-            textStreak = Math.max(textStreak, 2);
-            _textGrace = 5;
-          } else if (liveHasText) {
-            _textGrace = 5;
+            textStreak = 3;
+            _textGrace = 8;
+          } else if (m.rawHasText || textStreak >= 1) {
+            liveHasText = true;
+            _textGrace = 8;
           } else if (_textGrace > 0 && effectiveDiff <= hardAbortDiff) {
             _textGrace--;
             liveHasText = true;
+          } else if (quadReady && m.textChecked && !m.rawHasText && (now - _lastFallbackTextAt >= 220)) {
+            _lastFallbackTextAt = now;
+            if (probeAnyTextOnPage()) {
+              liveHasText = true;
+              textStreak = 2;
+              _textGrace = 8;
+            }
           }
- 
+
           if (!quadReady || !liveHasText) {
             stableStartTime = now;
             stabilizeProgress = 0;
-            focusPeak = 0;
-            focusStableBase = 0;
-            smoothSharpness = 0;
-            focusStableSince = 0;
+            focusPeak = 0; focusStableBase = 0; smoothSharpness = 0; focusStableSince = 0;
             _abortStreak = 0;
             return;
           }
- 
-          // 4. 對焦峰值平緩追蹤
-          const s = m.sharpness || 0;
-          if (focusStableSince === 0) {
-            smoothSharpness = s;
-            focusPeak = s;
-            focusStableBase = s;
-            focusStableSince = now;
-          } else {
-            const prevSmooth = smoothSharpness;
-            smoothSharpness = smoothSharpness * 0.55 + s * 0.45;
-            focusPeak = Math.max(smoothSharpness, focusPeak * 0.93);
-            const stepDelta = Math.abs(smoothSharpness - prevSmooth) / Math.max(smoothSharpness, prevSmooth, 16);
-            const driftDelta = Math.abs(smoothSharpness - focusStableBase) / Math.max(smoothSharpness, focusStableBase, 16);
-            const offPeak = focusPeak > 8 && smoothSharpness < focusPeak * 0.74;
-            if (stepDelta > 0.14 || driftDelta > 0.22 || offPeak) {
-              focusStableSince = now;
-              focusStableBase = smoothSharpness;
-            }
-          }
- 
-          // 5. 必須連續 2 幀真的大幅移動才取消倒數
+
+          // 大幅移動才重設；中度微晃只「暫停倒數」不歸零
           if (effectiveDiff > hardAbortDiff) {
             _abortStreak++;
             if (_abortStreak >= 2 || effectiveDiff > hardAbortDiff * 1.45) {
               if (scanState === 'STABILIZING') setAutoScanState('MOVING');
               else stableStartTime = now;
               stabilizeProgress = 0;
-              focusPeak = 0;
-              focusStableBase = 0;
-              smoothSharpness = 0;
-              focusStableSince = 0;
-              _textGrace = 0;
-              _abortStreak = 0;
+              focusPeak = 0; focusStableBase = 0; smoothSharpness = 0; focusStableSince = 0;
+              _textGrace = 0; _abortStreak = 0;
               if (!isPostTap) _tapIntent = null;
               return;
             }
-          } else {
-            _abortStreak = 0;
+            stableStartTime = Math.min(now, stableStartTime + dt);
+            return;
           }
- 
-          // 6. 倒數完成即果斷觸發快門
-          const reqStableMs = (scanState === 'STABILIZING_FIRST') ? FIRST_STABLE_REQUIRED_MS : STABLE_REQUIRED_MS;
+          _abortStreak = 0;
+
+          if (effectiveDiff > readyDiff) {
+            // 微幅晃動：暫停計時等待手穩，保留原本轉到的進度
+            stableStartTime = Math.min(now, stableStartTime + dt);
+            return;
+          }
+
+          const s = m.sharpness || 0;
+          if (focusStableSince === 0) {
+            smoothSharpness = s; focusPeak = s; focusStableBase = s; focusStableSince = now;
+          } else {
+            const prevSmooth = smoothSharpness;
+            smoothSharpness = smoothSharpness * 0.55 + s * 0.45;
+            focusPeak = Math.max(smoothSharpness, focusPeak * 0.90);
+            const stepDelta = Math.abs(smoothSharpness - prevSmooth) / Math.max(smoothSharpness, prevSmooth, 16);
+            const driftDelta = Math.abs(smoothSharpness - focusStableBase) / Math.max(smoothSharpness, focusStableBase, 16);
+            const offPeak = focusPeak > 8 && smoothSharpness < focusPeak * 0.68;
+            if (stepDelta > 0.20 || driftDelta > 0.28 || offPeak) {
+              focusStableSince = now;
+              focusStableBase = smoothSharpness;
+            }
+          }
+
+          const reqStableMs = (scanState === 'STABILIZING_FIRST') ? FAST_FIRST_MS : FAST_NEXT_MS;
           const elapsed = now - stableStartTime;
-          const focusSettled = (now - focusStableSince) >= 120;
-          const focusTimedOut = elapsed >= (reqStableMs + 120);
-          const canFireByDiff = effectiveDiff <= readyDiff || (elapsed >= reqStableMs + 220 && effectiveDiff <= hardAbortDiff);
- 
-          if (elapsed >= reqStableMs && (focusSettled || focusTimedOut) && canFireByDiff && !captureInFlight) {
+          const focusSettled = (now - focusStableSince) >= 75;
+          const focusTimedOut = elapsed >= (reqStableMs + 70);
+
+          if (elapsed >= reqStableMs && (focusSettled || focusTimedOut) && !captureInFlight) {
             const wasTapped = Boolean(_tapIntent);
             stabilizeProgress = 0;
-            focusPeak = 0;
-            focusStableBase = 0;
-            smoothSharpness = 0;
-            focusStableSince = 0;
-            _textGrace = 0;
-            _abortStreak = 0;
+            focusPeak = 0; focusStableBase = 0; smoothSharpness = 0; focusStableSince = 0;
+            _textGrace = 0; _abortStreak = 0;
             _tapIntent = null;
- 
+
             if (!wasTapped && scanState === 'STABILIZING' && m.blockDiff < 2.2) {
               setAutoScanState('WAIT_FOR_MOTION');
               return;
             }
             visionWorker.postMessage({ type: 'markCaptured' });
             captureCurrentFrame();
- 
+
             setAutoScanState('COOLDOWN');
             setTimeout(() => {
               if (autoEnabled && currentView === 'camera') setAutoScanState('WAIT_FOR_MOTION');
             }, 450);
           }
         };
- 
+
         cameraStage.addEventListener('pointerdown', (e) => {
           if (currentView !== 'camera' || !startOverlay.classList.contains('hidden')) return;
           const rect = cameraStage.getBoundingClientRect();
           if (rect.width < 20 || rect.height < 20) return;
- 
+
           const nx = clamp((e.clientX - rect.left) / rect.width, 0.05, 0.95);
           const ny = clamp((e.clientY - rect.top) / rect.height, 0.05, 0.95);
           const now = performance.now();
           const wasGreen = liveHasQuad && isPointNearQuad(nx, ny, liveDetectedCorners, 0.06);
- 
+
           _tapIntent = { x: nx, y: ny, at: now, graceUntil: now + 1100, wasGreen };
-          _textGrace = 5;
+          _textGrace = 8;
           _abortStreak = 0;
- 
+
           if (autoEnabled && scanState !== 'IDLE' && scanState !== 'COOLDOWN') {
             if (scanState === 'WAIT_FOR_MOTION' || scanState === 'MOVING') {
               setAutoScanState('STABILIZING');
@@ -12778,8 +12868,8 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
             textStreak = 3;
             liveHasText = true;
             if (wasGreen) {
-              const reqMs = (scanState === 'STABILIZING_FIRST') ? FIRST_STABLE_REQUIRED_MS : STABLE_REQUIRED_MS;
-              stableStartTime = now - Math.max(0, reqMs - 360);
+              const reqMs = (scanState === 'STABILIZING_FIRST') ? FAST_FIRST_MS : FAST_NEXT_MS;
+              stableStartTime = now - Math.max(0, reqMs - 240);
               focusPeak = 0;
               focusStableSince = 0;
             }
