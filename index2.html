@@ -35685,6 +35685,22 @@ if (outputMode === 'mp4') {
             <textarea id="argumentFullArticleInput" class="no-modal-editor" rows="5" placeholder="可貼上文字，或點擊右上角 OCR..." style="width: 100%; padding: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; resize: vertical;"></textarea>
         </div>
 
+
+<!-- 4. 輸出形式 (二選一卡片) -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">輸出形式</label>
+        <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 22px;">
+            <div class="gemini-ui-card active" onclick="selectArgumentFullOutputMode('pdf', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+                <span style="font-size: 0.85rem;">PDF 批改報告</span>
+            </div>
+            <div class="gemini-ui-card" onclick="selectArgumentFullOutputMode('mp4', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+                <span style="font-size: 0.85rem;">MP4 解說影片</span>
+            </div>
+        </div>
+        <input type="hidden" id="argumentFullOutputMode" value="pdf">
+
+		
         <!-- 送出按鈕 -->
         <button onclick="submitToArgumentFullGrading()" class="btn-action" style="width: 100%; padding: 12px; background-color: #8fa398; font-size: 1.1rem; justify-content: center; box-shadow: 0 4px 10px rgba(143, 163, 152, 0.4);">
             <i class="fas fa-magic" style="margin-right: 8px;"></i> 複製指令並跳轉
@@ -35706,6 +35722,14 @@ const ARGUMENT_FULL_REVIEWER_PREFS = {
     'ms_chan': 'Ms Chan｜評分取向（議論）：對善用修辭（如引用、設問）的文章特別有好感。喜歡看到「新穎的論據或角度」，若取材獨特，可在「取材」上加分。看重分論點是否清晰（相當於扣題小段）。要求論據獨特新穎。',
     'jiang_laoshi': '江老師｜評分取向（議論）：對扣題比較嚴謹。要求善用修辭且詞彙豐富。特別喜歡看到論證過程中，能將抽象道理與「具體生活場景」結合描寫，使論證更形象化。要求文章的「立場須清晰、明確」。對論據的新穎性有一定要求。'
 };
+
+
+	function selectArgumentFullOutputMode(mode, el) {
+    document.getElementById('argumentFullOutputMode').value = mode;
+    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
+    cards.forEach(card => card.classList.remove('active'));
+    el.classList.add('active');
+}
 
 function selectArgumentFullInputMode(mode, el) {
     document.getElementById('argumentFullInputMode').value = mode;
@@ -35761,7 +35785,66 @@ function submitToArgumentFullGrading() {
         finalPrompt += `\n=== 待批改學生議論文（附件提供）===\n（請讀取我隨後以附件形式上傳的學生手寫原卷 PDF 或圖片；務必 100% 保留原卷手寫頁面外觀，於原卷上豐富施加 Highlight 螢光標記、Tick 勾號、底線間線及圓圈正字等老師真實批改符號，並向右擴展 35% 旁批欄。請同時實際審視卷面手寫字體端正度與實際數算全篇錯別字數量。）\n`;
     }
 
-    finalPrompt += `\n【終極執行確認】嚴禁在對話框傾倒長篇批改文字代替檔案；必須在後台執行 Python 程式碼（PyMuPDF + WeasyPrint）產出唯一合併完成的單一 PDF 檔案 \`/mnt/data/argument_full_graded_report.pdf\` 並提供下載連結。`;
+   const outputMode = document.getElementById('argumentFullOutputMode')?.value || 'pdf';
+
+    if (outputMode === 'mp4') {
+        const ttsVoiceHint = (reviewerVal === 'ms_chan')
+            ? 'zh-HK-HiuMaanNeural（自然親切香港女聲）'
+            : 'zh-HK-WanLungNeural（自然沉穩香港男聲）';
+        const spokenToneHint = (toneVal === 'chen')
+            ? '以親切貼地、偶帶幽默提點嘅香港中文科老師口吻講解，自然生動，但全片畫面與旁白嚴禁提及「陳SIR」「陳Sir」或任何老師名字，亦不可讀出 Emoji 或符號。'
+            : '以溫和、專業而真誠嘅香港中文科老師面談口吻講解，似平時一對一跟學生逐頁睇卷咁自然；全片畫面與旁白嚴禁提及「陳SIR」「陳Sir」或任何老師名字。';
+
+        finalPrompt += `
+
+======================================================================
+【輸出形式覆寫指令：文藝極簡議論文 MP4 粵語解說影片模式（約 3 分半鐘）】
+======================================================================
+本次用家選擇輸出 **MP4 解說影片**（不輸出獨立 PDF 作為最終交件，改為先在後台完整生成兩層議論文 PDF 作為影片視覺基底，再依議論文評核準則與指定教學脈絡製作成影片）。你必須嚴格遵守以下規格：
+
+1. **先完整生成原議論文 PDF 基底，保留原稿及批改視覺細節（極度重要）**：
+   - 你必須先在後台執行上方「層次一、層次二」的**完整流程**，於 \`/tmp/base_argument_graded_report.pdf\` 產出整份兩層批改報告（包含：所有學生原稿頁面連全部紅筆批改、Highlight、底線、紅圈正字、紅色就地小字批注與右側 \`1\`、\`2\`、\`3\` 宏觀旁批卡；完整現代藝術總評附頁連四柱棒形圖、五維正五邊形雷達圖「\`立意、取材、扣題、詳略、文筆\`」、四大範疇總表、題目概念辨識與分論點扣題分析表，以及 150–200 字示範改寫範例）。
+   - 生成 PDF 時，請在 Python 程式中**精確記錄原稿每一頁對應標記 \`1\`、\`2\`、\`3\` 的論段與旁批卡垂直座標**，供後續影片鏡頭精準聚焦使用。
+   - 將該 PDF 每一頁以高解析度（200 DPI）匯出為圖片，確保學生原稿筆跡與批改內容清晰完整，不省略任何版面元素。
+
+2. **【匿名老師解說禁令（最高優先級）】**：
+   - 前文傳入的閱卷員設定**僅供後台評分寬嚴與審題側重點參考**。影片的開場封面、重點定調卡、總評附頁畫面、章節標題、字幕與全部粵語旁白，**絕對禁止出現「陳SIR」、「陳Sir」、「閱卷員視角」或任何具體老師姓氏／稱號**（總評附頁亦只標示題目、字數與等級分數）；旁白一律以一般中文科老師口吻自然開場（例如：「同學你好，我哋今日一齊睇下你呢篇議論文……」），切勿自我介紹為陳Sir或提起任何老師名字。
+
+3. **影片解說核心脈絡（以鎖定的 3 個議論文核心重點為主線，約 3 分 30 秒 / 200–220 秒）**：
+   - 請先撰寫一份約 **920 至 1,020 字** 的全粵語口語講稿（${spokenToneHint}），必須使用純正自然香港廣東話口語與議論文日常講解字眼（例如：「我哋用三個核心重點，返去睇下你篇原稿嘅論點同論據」、「先睇第一點……」、「嗱，返去你原稿呢段睇下……」、「最後睇埋分數、總評同概念有冇對準」），**嚴禁書面語腔調**；講稿中不可包含括號、星號或 Emoji。
+   - **鏡頭與講解順序必須嚴格依照以下 5 段式脈絡編排（以三個核心重點串連，絕不逐頁平鋪直敘，亦絕不漏掉原稿實例）**：
+     * **段落 0｜文藝開場引入（約 10 至 12 秒）**：
+       暖宣紙白 \`#F8F6F1\` 極簡封面卡（只顯示題目、副題「\`議論文批改三大核心重點導覽\`」與 3 個核心重點膠囊標籤，**不顯示任何閱卷員或老師名稱**），老師簡短開場，預告將圍繞三個核心重點，結合原稿例子同你逐點分析。
+     * **段落 1｜核心重點一：定調卡 ➔ 原稿論段實例分析（約 45 至 55 秒）**：
+       1. 先展示極簡文藝「**重點 01 定調卡**」（與原卷旁批卡同款 \`WeasyPrint\` 排版，顯示範疇微膠囊如 \`扣題與立場\`／\`立意深度\`／\`論據取材\`／\`論證與詳略\`／\`謀篇結構\` 及一句核心判斷主題句）（約 10–12 秒），點明第一個核心重點的整體評估。
+       2. 隨即切換至**學生原稿對應頁面**，鏡頭平滑移動並聚焦至標記了編號 \`1\` 的原稿論段、Highlight／底線／核心關鍵詞圓圈及右側旁批卡 \`1\`（約 35–43 秒），老師直接用原稿入面嘅具體分論點、例證或推論步驟做例子，用日常生活化語言拆解點解扣得緊／有冇概念置換／論證推唔推得足。
+     * **段落 2｜核心重點二：定調卡 ➔ 原稿論段實例分析（約 45 至 55 秒）**：
+       1. 展示「**重點 02 定調卡**」（約 10–12 秒），交代第二個核心重點。
+       2. 隨即切換至**學生原稿對應頁面**（若跨頁可順暢切換），聚焦標記編號 \`2\` 的原稿論段及旁批卡 \`2\`（約 35–43 秒），同樣以原稿實際論據（例如古今中外例證是否切題、有冇「有例無證」）作具體分析。
+     * **段落 3｜核心重點三：定調卡 ➔ 原稿論段實例分析（約 45 至 55 秒）**：
+       1. 展示「**重點 03 定調卡**」（約 10–12 秒），交代第三個核心重點（例如宏觀謀篇結構、駁論安排，或進階文筆修辭等）。
+       2. 隨即切換至**學生原稿對應頁面**，聚焦標記編號 \`3\` 的原稿段落及旁批卡 \`3\`（約 35–43 秒），結合原稿實例具體講解。
+     * **【口頭解說減噪鐵律】**：原稿畫面上雖然保留紅筆錯字圓圈與標點批注以維持批改完整性，但**老師粵語旁白全程絕對不要解說任何錯別字、標點符號或瑣碎語法問題**，把時間留給三大重點與總結。
+     * **段落 4｜報告分數 ＋ 總評優缺點建議 ＋ 概念與扣題分析（約 45 至 55 秒）**：
+       1. **簡明報告分數（約 10 秒）**：展示總評附頁的「分數銘牌、四柱棒形圖與**五維雷達圖（立意、取材、扣題、詳略、文筆）**」，圖表**無須逐項詳盡拆讀**，直接清楚報告最終總分（幾多／100 分）及 DSE 等級，簡略點出能力分佈即可。
+       2. **核心總評與扣題分析（約 35–45 秒）**：畫面平滑帶過「四大範疇總評」、「題目概念辨識與分論點扣題分析表」及「改寫範例」，無須逐格朗讀表格，由老師作高濃縮口語總結：**清楚歸納全篇最重要嘅優點、最關鍵嘅缺點，提出具體可執行嘅修改建議（可點出附頁示範改寫段如何補強論證），並重點講解對扣題嘅分析（例如題目核心概念同文章實際論述概念係咪完全對準、有冇概念置換或偷換概念、邊個分論點扣得最穩）**，最後給予鼓勵作結。
+
+4. **字體、UI 與旁批卡 100% 統一鐵律（極度重要，嚴禁改用 Pillow 畫字）**：
+   - **技術強制禁令**：**絕對禁止使用 Pillow（\`PIL.ImageDraw\`）或 \`ffmpeg drawtext\` 繪製封面文字、重點定調卡、圓角膠囊標籤、頂部章節條或底部字幕！**
+   - **統一渲染引擎與字體堆疊**：影片的**開場封面、3 張重點定調卡、頂部章節條及全部底部粵語字幕**，必須一律使用與 PDF 旁批卡完全相同的 **\`WeasyPrint\`（\`<html lang="zh-HK">\`）HTML/CSS** 渲染輸出，嚴格套用同一套字體與配色系統：
+     * **標題／主標題／襯線文字**：\`"Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif\`
+     * **內文／字幕／標籤／導覽文字**：\`"Inter", "Helvetica Neue", "Arial", "Noto Sans TC", "Noto Sans CJK TC", "PingFang HK", "Source Han Sans TC", sans-serif\`（\`letter-spacing: 0.025em\`；阿拉伯數字與英文如 \`HKDSE\`、\`01\`、\`02\`、\`03\` 必須使用 \`.num\` 類別鎖定 \`"Inter", "Helvetica Neue", "Arial", sans-serif\` 與 \`letter-spacing: 0\`）。
+   - **實作方法（極速且零鋸齒）**：
+     * **開場封面與 3 張重點定調卡（1920×1080）**：直接撰寫單頁或四頁 \`960pt × 540pt\`（\`background: #F8F6F1;\`）HTML，使用與 PDF 旁批卡完全相同的 \`Noto Serif TC\` 標題、\`Noto Sans TC\` 導覽文字及滑順 CSS \`border-radius: 999px\` 膠囊標籤，經 \`WeasyPrint\` 轉 PDF 後以 \`PyMuPDF\` 144 DPI 匯出為 \`1920×1080\` 高清 PNG。
+     * **頂部章節條與底部字幕條（透明疊加層）**：將所有章節條與逐句粵語字幕條寫入一份多頁透明背景 HTML（\`<html lang="zh-HK">\`，\`@page { size: 960pt 75pt; margin: 0; background: transparent; }\`，字級約 \`13.5pt\`、行高 \`1.55\`、\`#182C2E\` 墨色配極淺米白半透明襯底 \`rgba(248, 246, 241, 0.92)\` 及 \`0.5pt\` 髮絲邊框），一次過由 \`WeasyPrint\` 轉成 PDF，再以 \`PyMuPDF\` \`page.get_pixmap(dpi=144, alpha=True)\` 匯出透明 RGBA PNG 疊加到 \`1920×1080\` 畫布上。
+
+5. **音畫同步、文藝極簡畫風與「神思」水印（1920×1080 Full HD，16:9）**：
+   - **音訊合成**：優先使用 \`edge-tts\` 配合香港粵語神經網絡語音（推薦 \`${ttsVoiceHint}\`，語速可微調 \`+5%\`；若環境無法連線再降級使用備援 TTS），為上述 5 個段落分別生成獨立音檔並以 \`ffprobe\` 精確量度實際秒數，確保**音畫 100% 同步**。
+   - **極簡文藝畫風與「神思」落款水印**：全片畫布統一採用 **\`#F8F6F1\` 暖棉宣紙底色**、被展示的原卷與總評頁面加上淡雅柔邊陰影；鏡頭於全景與局部之間平滑過渡（約 \`0.4 秒\` 淡入淡出及緩慢推拉），畫面最底端配一條 \`2px\` 極細進度線。開場封面、重點定調卡及頂部章節透明疊加層的**右上角安全留白處**，必須透過 \`WeasyPrint\` 置入與 PDF 完全同款的極簡當代藝術「\`神　思 | SANSI\`」落款水印（\`opacity: 0.16\` 至 \`0.20\` 配 \`2.5pt\` 硃砂紅方點），確保每一幕都保有低調統一的「神思」水印。
+   - **嚴禁在對話框傾倒長篇批改文字**；必須以 Python 結合 \`ffmpeg\`（或 \`moviepy\`）實際渲染合成唯一檔案 **\`/mnt/data/argument_full_graded_report.mp4\`** 並提供下載連結。`;
+    } else {
+        finalPrompt += `\n【終極執行確認】嚴禁在對話框傾倒長篇批改文字代替檔案；必須在後台執行 Python 程式碼（PyMuPDF + WeasyPrint）產出唯一合併完成的單一 PDF 檔案 \`/mnt/data/argument_full_graded_report.pdf\` 並提供下載連結。`;
+    }
 
     window._pendingExamGradingPrompt = finalPrompt;
     const privacyModal = document.getElementById('examPrivacyModal');
@@ -35910,6 +35993,15 @@ function submitToArgumentFullGrading() {
 # 五、現代藝術刊物風 PDF 整體架構與雙引擎 Python 實作規格
 
 使用 Python 結合 **`PyMuPDF (fitz)`** 與 **`WeasyPrint`**，生成以下**兩層結構**並合併輸出為唯一檔案 **`/mnt/data/argument_full_graded_report.pdf`**（不附評核表）：
+
+
+	### 全報告統一「神思」當代藝術水印規範（每一頁必備，極簡防遮擋）
+- **美學設計（美術館落款印記，嚴禁俗套斜向大字浮水印）**：
+  - 全份 PDF 的**每一頁**（涵蓋層次一原卷每頁及層次二總評附頁每頁）均必須呈現同一枚精巧低調的當代藝術「神思」落款水印，體積約 `68pt × 22pt`：
+  - 由左側一顆極微小的點題硃砂紅幾何方點（`2.5pt × 2.5pt`，`#C4362F`，`opacity: 0.28`）、一條 `0.6pt` 深青墨細短垂直線（`#182C2E`，`opacity: 0.16`）、右側上下雙層排版的疏朗襯線字 **`神　思`**（`Noto Serif TC` 粗體、`9pt`、`letter-spacing: 0.38em`、`#182C2E`、`opacity: 0.14`）及微字 **`SANSI`**（`Inter`、`5pt`、`letter-spacing: 0.32em`、`#182C2E`、`opacity: 0.16`）組成，並統一使用 **`WeasyPrint` HTML/CSS 或純向量 SVG** 渲染，保持清晰銳利。
+- **各層次精準定位與防重疊留白**：
+  1. **層次一（原卷批改頁，第 1 至 N 頁）**：固定置於右側 `CRITIQUE MARGIN` 旁批欄的**右下角**（`bottom: 10pt; right: 12pt;`）；同時將該頁旁批卡片的底邊安全線設為 `H - 42pt`（預留底部呼吸空間），確保水印絕不壓到學生原稿筆跡，亦絕不與旁批卡片重疊。
+  2. **層次二（現代藝術總評附頁，第 N+1 頁起）**：使用 CSS **`position: fixed; top: 6.5mm; right: 15mm;`** 置於頁首右上角留白帶（與左上角 `@top-left` 的英文刊頭水平對望，同時完全避開右下角 `@bottom-right` 頁碼），令總評附頁的**每一頁**自動重複出現這枚落款水印而不遮擋任何圖表、表格或改寫範例。
 
 ### 層次一：學生原卷真實批改頁 + 多樣化教師批改符號 + 右側旁批欄（第 1 至 N 頁）
 1. **原卷保留與擴展**：
