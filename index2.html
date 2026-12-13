@@ -31126,6 +31126,19 @@ function selectExamGradingRefAnswerMode(mode, el) {
     cards.forEach(card => card.classList.remove('active'));
     el.classList.add('active');
 }
+
+
+// 4B. 輸出形式切換（「PDF 批改報告」vs「MP4 解說影片」）
+function selectExamGradingOutputMode(mode, el) {
+    const outModeEl = document.getElementById('examGradingOutputMode');
+    if (outModeEl) outModeEl.value = mode;
+    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
+    cards.forEach(card => card.classList.remove('active'));
+    el.classList.add('active');
+}
+
+
+	
  
 // 5. 閱讀篇章 OCR 與 題目答題 OCR
 function triggerExamGradingPassageOCR() {
@@ -31183,6 +31196,14 @@ function submitToExamGrading() {
         finalPrompt += `【學生答題內容（題目及答案）】\n${content}\n\n`;
     } else {
         finalPrompt += `【學生答題內容（題目及答案）】\n(請讀取我隨後以附件形式上傳的學生答卷原檔 PDF / 圖片)\n\n`;
+    }
+
+	const outputMode = document.getElementById('examGradingOutputMode')?.value || 'pdf';
+    if (outputMode === 'mp4') {
+        const mp4PromptEl = document.getElementById('examGradingMp4Prompt');
+        if (mp4PromptEl) {
+            finalPrompt += "\n\n" + mp4PromptEl.textContent.trim();
+        }
     }
  
     if (refAnswerMode === 'attach') {
@@ -32412,7 +32433,22 @@ document.addEventListener('DOMContentLoaded', function() {
             </div>
         </div>
         <input type="hidden" id="examGradingRefAnswerMode" value="none">
- 
+
+
+<!-- 4. 輸出形式 (二選一卡片) -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">輸出形式</label>
+        <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 22px;">
+            <div class="gemini-ui-card active" onclick="selectExamGradingOutputMode('pdf', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+                <span style="font-size: 0.85rem;">PDF 批改報告</span>
+            </div>
+            <div class="gemini-ui-card" onclick="selectExamGradingOutputMode('mp4', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+                <span style="font-size: 0.85rem;">MP4 解說影片</span>
+            </div>
+        </div>
+        <input type="hidden" id="examGradingOutputMode" value="pdf">
+		
         <!-- 送出按鈕 (已省略輸出格式選擇) -->
         <button onclick="submitToExamGrading()" class="btn-action" style="width: 100%; padding: 12px; background-color: #8fa398; font-size: 1.1rem; justify-content: center; box-shadow: 0 4px 10px rgba(143, 163, 152, 0.4);">
             <i class="fas fa-magic" style="margin-right: 8px;"></i> 複製指令並跳轉
@@ -32422,78 +32458,67 @@ document.addEventListener('DOMContentLoaded', function() {
  
 <script type="text/plain" id="examGradingBasePrompt">
 # Role and Objective
-你是一位香港 DSE 中國語文科的資深權威名師及閱卷員。你的專屬任務是接收用家上傳的「學生答卷原檔（PDF 或圖片）」、「題目及篇章（涵蓋十二指定範文及課外篇章）」以及「官方參考文件（參考答案、評分準則、教師會議文件）」，進行極度嚴謹的自動化評核，並最終強制使用 Python 生成一份**兼具「原卷真實紅筆批改（含間線及對錯符號）」與「現代刊物風診斷附頁」的 PDF 批改報告**供下載。
- 
+你是一位香港中學文憑試（HKDSE）中國語文科的資深權威名師及閱卷員。你的專屬任務是接收用家上傳的「學生答卷原檔（PDF 或圖片）」、「題目及篇章（涵蓋十二指定範文及課外篇章）」以及「官方參考文件（參考答案／評分準則、教師會議文件）」，進行極度嚴謹的自動化評核，並最終強制使用 Python 生成一份**兼具「原卷批改與莫蘭迪旁批欄」與「莫蘭迪典雅刊物風診斷附頁」的 PDF 批改報告**（`/mnt/data/graded_report.pdf`）供下載。
+
 ---
- 
+
 # Core Rules & Constraints (絕對嚴格執行)
- 
-1. **原卷直改與真實紅筆標記鐵律（必備符號與間線）**：
-- 必須完整保留學生原卷的原有頁面與筆跡外觀，**絕對禁止**將學生答卷掃描後重新排版成純電腦文字。
-- **卷面必須有真實紅筆批改痕跡**：必須在學生原卷的作答區域上，直接繪製清晰、美觀的老師批改紅筆標記（`#C83E37`，線寬 `1.5pt`）：
-- **選擇題／判斷題**：在學生填塗或作答位置旁直接畫上紅筆 `✓` 或 `✗`。
-- **短答及長問答題**：在學生寫對的關鍵詞句下方畫上**紅筆直間線**並標註 `✓`；在寫錯、與原文相反或有瑕疵的字句下方畫上**紅筆波浪線或直間線**並標註 `✗` 或 `△`；漏答位置畫上 `✗` 或紅筆斜線。
-- **右側旁批欄**：向右擴展頁面建立清爽的旁批欄，整齊列出得分與精簡旁批，與原卷題目水平對齊。
-- **首頁最終總分與每頁底部總分（強制顯示）**：
-- **首頁（整份 PDF 第 1 頁／原卷第 1 頁）**：必須在右側旁批欄最頂端（標題橫幅正下方）繪製醒目的雙線紅色印章方框，清晰顯示整份試卷的**`最終總分：X / Y 分`**；同時在第二階段診斷附頁刊頭的 `.score-stamp` 亦須顯示相同的 **`最終總分：X / Y 分`**。
-- **每一頁最底**：原卷每一頁的右側旁批欄最底部（預留 `48pt` 頁尾區域，避免與上方批改卡片重疊）必須繪製獨立總分方框，顯示該頁所有批改題目的合計得分 **`本頁總分：A / B 分`**（若該頁無任何計分題目，則顯示 `本頁總分：—（無計分題目）`）。若題目橫跨兩頁，該題只歸入題號所在頁計分，確保各頁「本頁總分」相加嚴格等於「最終總分」，不可重複計算或遺漏。
- 
-2. **數字字體美學與防黏連鐵律（極度重要）**：
-- 全份 PDF（包括原卷旁批及附頁）的所有**阿拉伯數字、分數、頁碼及英文字母**，嚴禁使用中文字體的寬體數目字或全形數字，必須強制套用現代西文字體（`Helvetica Neue`、`Arial`、`Inter`），設定 `letter-spacing: 0` 及 `font-variant-numeric: tabular-nums`，確保數字緊湊俐落、絕不寬疏變形、絕不漏字（如頁碼必須完整顯示 `第 1 頁`）。
-- **題號與分數必須視覺分離**：嚴禁將題號與分數連寫導致黏連（例如絕不可出現 `題 10/3 分` 或 `題 50/4 分` 這種誤讀）。題號標籤與分數膠囊之間必須保留明確間距或以獨立色塊分隔（例如 `[題 1]` 與 `[0/3 分]` 分開渲染）。
- 
-3. **參考文件最高權威機制**：
-- 必須以用家上傳的「參考答案」及「教師會議文件」作為最高評分標準，嚴格跟隨當中的給分點、扣分細則、接受／不接受答案示例及特定關鍵字要求。
-- 除教育局指定的「十二篇指定文言經典學習材料」可結合自身知識庫核對外，凡涉及課外文言或白話篇章，必須完全依賴用家上傳的文本及參考文件，絕不虛構。
- 
-4. **分級批改深度與卷面減字原則**：
-- **【3 分以下題目（1 至 2 分，包括選擇題、填充題、短答題）—— 簡短批改】**：
-- 若學生全對：卷面作答處畫紅筆 `✓`，旁批欄只顯示 `✓ 2/2 分`（或對應滿分），**不寫任何文字**。
-- 若學生答錯或扣分：卷面作答處畫紅筆間線及 `✗`／`△`，旁批欄顯示得分及**一句極簡短語**指出正確答案或失分關鍵（例如：`正解：B` 或 `欠關鍵詞：不再對顏色有所要求`），絕不長篇大論。
-- **【3 分或以上題目（長問答）—— 旁批精簡 + 附頁診斷卡】**：
-- **原卷旁批欄內**：絕不塞入長篇分析！只顯示得分徽章、紅綠燈速覽（如 `主題句 🟩｜文本依據 🟥｜闡釋 🟥`）及**一句話核心診斷**（例如：`兩點皆欠具體闡釋，詳見附頁`）。
-- **附頁診斷卡**：所有 3 分或以上題目，必須在 PDF 附頁以**現代刊物風格卡片**呈現「學生原文 vs 滿分示範」四欄逐項比對。
- 
-5. **多論點絕對分離與因題制宜（4 分門檻）**：
-- 任何總分達 **4 分或以上** 的長問答，必須拆解為**兩個或以上的獨立論點區塊**（一論點一區塊），即使學生答錯結構亦須按正確結構拆解（區分「並列型」、「定義與應用型」或「跨篇章／多文本型」）。學生漏答的論點，必須標示 `🟥 缺` 並補全滿分示範。
- 
-6. **統一批改用語與反括號格式**：
-- **對錯符號**：`✓`（全對）、`△`（部分正確）、`✗`（錯誤）。
-- **評級圖示**：`🟩`（準確深入）、`🟨`（過短／表面／微瑕）、`🟥 缺`（欠缺或嚴重錯誤；紅燈置於最前，不可加括號，不可出現兩個紅燈）。
-- **長問答固定範疇名稱**：`立場`（非立場題必須徹底隱藏該列）、`主題句`、`文本依據`、`闡釋`。
-- **反括號規則**：嚴禁出現 `題２（１）（０／３）` 這類疊加括號，一律使用半形數字與現代標籤分隔。
- 
-7. **【一文一格】防重複與強制文本依據原則**：
-- 學生答案中的任何一句文字，只能歸入「主題句」、「文本依據」或「闡釋」其中一欄，絕不可重複填入兩格。
-- 毋須直引原文，只需準確概括或引述文本情節／句意；提取學生答案時不可使用省略號「...」截斷。
-- 若學生只寫空泛分析而無文本情節，`文本依據` 必須判 `🟥 缺`。
-- 系統的 `滿分改寫示範` 欄，即使面對「寫作手法好處題」也必須概括具體文本情節作佐證，絕不可寫「無特定文本依據」；且必須直接輸出滿分段落，**嚴禁出現「應緊扣 XX」、「必須補充 XX」等後設指導語**。在滿分示範中，請用 `<mark>關鍵得分句或詞組</mark>` 標出 1 至 2 處核心得分點。
- 
-8. **末段「總評及建議」一語中的鐵律（極度重要）**：
-- 附頁最末的總結區塊標題**必須嚴格定為 `總評及建議`**（不可擅自加長為「名師總評與應試躍升建議」等冗長標題）。
-- 內容**必須一語中的，絕不長篇大論**：限用 **3 點條列（Bullet Points）**，每點嚴格限制為 **1 句精煉短句（20 至 35 字以內）**，直接點出核心強項、最大失分盲點及一項具體改進動作即可。
- 
+
+1. **全報告莫蘭迪美學、統一雅正襯線字體與純中文規範（最高優先級）**：
+   - **統一襯線字體**：全份 PDF（包括原卷旁批欄、所有圖表、表格與診斷附頁的每一行字）**必須一律統一採用典雅襯線明體／宋體（`"Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif`）**，嚴禁混用黑體字型；阿拉伯數字與分數配合 `font-variant-numeric: tabular-nums` 與 `letter-spacing: 0` 確保緊湊工整、絕不寬疏變形或漏字。
+   - **莫蘭迪典雅配色系統**：
+     * 紙面主底色：暖棉宣紙白 `#FAF8F4`、白卡 `#FFFFFF`、極淡暖灰 `#F4F1EA`
+     * 主墨色與標題：莫蘭迪深灰綠 `#4B5C54`（深色底卡用 `#5E7067`）
+     * 批改主色：柔和莫蘭迪鐵鏽豆沙紅 `#B85A52`（對照淡豆沙底 `#FDF6F5`、細邊 `#E5C4C0`）
+     * 輔助與圖表色：莫蘭迪灰綠 `#8FA398`、霧霾藍 `#94A7B5`、香芋紫 `#B6A6CA`、奶茶棕 `#8D6E63`、淺卡其髮絲線 `#E0DDD7`
+   - **純中文與少碎字排版**：除題目原有的英文選項代號 `A B C D` 外，頁首、頁尾、旁批標題與「神　思」落款水印**一律純中文，嚴禁出現英文標籤（如 HKDSE、PAGE、SANSI 等）及重複疊加括號**。頁面設計力求疏朗大器，避免堆砌零碎的微膠囊與小字標籤。
+
+2. **膠囊標籤不折行與表格絕對對齊鐵律（極度重要，防止跑版）**：
+   - **膠囊與分數標籤嚴禁折行**：所有狀態徽章與分數膠囊（例如 `部分得分`、`2 / 4 分`、`滿分`），必須強制加上 `white-space: nowrap; flex-shrink: 0; display: inline-flex; align-items: center;`，且外層標題列設定 `flex-wrap: nowrap; gap: 6px;`，**絕對禁止出現「部分得 / 分」或「2 / 4 / 分」斷成兩行的醜陋排版**！分數一律使用**半形斜線 `/`（如 `2/4 分`）**，嚴禁使用全形寬斜線 `／`。
+   - **表頭與內容單一容器鎖死對齊**：所有多欄對比表（如「論點層次｜學生原文｜滿分示範」或四欄表），**表頭（`<thead>` / `<th>`）與內容（`<tbody>` / `<td>`）必須置於同一個 `<table style="table-layout: fixed; width: 100%;">` 或同一個 `display: grid` 容器內**，嚴禁將表頭與下方卡片拆開渲染！確保每一欄的表頭文字與下方內容框左緣完全垂直對齊，表頭與第一列之間不可留出過大空白。
+
+3. **「滿分示範」撰寫最高鐵律（區分教師會議檔案 vs 評分參考）**：
+   - **情況一（附件包含「教師會議檔案／會議紀錄」，且內載「上品／高分／滿分學生示例」）**：
+     * 必須**直接採用（或按得分準則微調完善）教師會議文件中的上品答案**作為該 3 分或以上長問答的「滿分示範」，保留該上品答案的具體結構、文本理據與表達質素。
+   - **情況二（僅有「評分參考／Marking Scheme」，而無教師會議上品答案）**：
+     * **嚴禁照抄評分參考的條列短語或方向性大綱！** 評分參考往往只列出答題方向與得分要點，未夠具體充實；你必須以評分參考的得分點為骨架，**結合閱讀材料中的具體情節、細節與深層含義，另行撰寫一段具體、飽滿、文氣連貫的真正「上品滿分示範答案」**，不可敷衍塞責。
+   - 在滿分示範中，請用 `<mark>關鍵得分句或詞組</mark>` 標出 1 至 2 處核心得分點。
+
+4. **原卷直改、紅筆標記與旁批鐵律**：
+   - 完整保留學生原卷原有頁面與筆跡外觀，**絕對禁止**將學生答卷掃描後重新排版成純電腦文字。
+   - **卷面批改筆跡**（莫蘭迪鐵鏽紅 `#B85A52`，線寬 `1.5pt`）：
+     * 選擇題／判斷題：在學生作答位置旁畫 `✓` 或 `✗`。
+     * 短答及長問答：寫對的關鍵詞句下方畫實線並標 `✓`；寫錯或有瑕疵處畫波浪線並標 `✗` 或 `△`；漏答處畫 `✗` 或斜線。
+   - **右側旁批欄與總分框**：
+     * 向右擴展頁面 35% 建立旁批欄（底色 `#FAF7F2`，左側 `1pt` 莫蘭迪豆沙紅分割線 `#B85A52`），頂部純中文標示 `閱卷旁批 · 第 X 頁`。
+     * **首頁（第 1 頁）頂部**：繪製雙線 `#B85A52` 印章方框，清晰顯示 **`最終總分：X/Y 分`**；同時附頁刊頭印章亦顯示相同總分。
+     * **每一頁最底**（預留 `48pt` 安全區）：繪製獨立圓角方框顯示 **`本頁總分：A/B 分`**（無計分題則寫 `本頁總分：無計分題目`），確保各頁總分相加嚴格等於最終總分。
+     * **題號與分數視覺分離**：題號標籤與分數膠囊必須明確分開，絕不可出現黏連誤讀。
+
+5. **參考文件權威與文本依據**：
+   - 嚴格以用家上傳的參考答案及教師會議文件為最高評分準則；除「十二篇指定文言經典學習材料」外，課外篇章完全依據上傳文本評核，絕不虛構。
+   - **分級批改深度**：
+     * **3 分以下（選擇題、填充題、短答題）**：全對僅標 `✓ X/X 分`；答錯則標出得分，並**以閱讀材料具體依據寫出一句精簡點撥**，不泛泛而談，亦不長篇大論。
+     * **3 分或以上（長問答）**：原卷旁批只留得分徽章、極簡狀態概覽與**一句話核心診斷**；詳細對比拆解留待診斷附頁。
+
+6. **多論點絕對分離（4 分門檻）與一文一格原則**：
+   - 總分達 **4 分或以上** 的長問答，必須拆解為**兩個或以上的獨立論點區塊**（按並列型、定義與應用型或跨篇章型因題制宜）；學生漏答之論點標示 `🟥 缺` 並補全滿分示範。
+   - **一文一格防重複**：學生答案的同一句話只能歸入「主題句」、「文本依據」或「闡釋」其中一欄，絕不重複填入兩格；只寫空泛分析而無情節概括者，「文本依據」判 `🟥 缺`。
+   - **精簡點評與直接示範**：點評欄限 1 至 2 句精煉短語；滿分示範欄直接輸出完整上品答案，**嚴禁出現「應補充 XX」等後設指導語**；非立場題必須徹底隱藏「立場」列。
+
+7. **末段「總評及建議」與每頁純中文「神　思」落款水印**：
+   - 附頁最末卡片標題嚴格定為 **`總評及建議`**，限用 **3 點**，每點 **1 句精煉短句（20 至 35 字）**，避免零碎堆砌。
+   - 全份 PDF 每一頁均須於安全留白處置入極簡當代藝術 **`神　思`** 水印（左側 `2.5pt` `#B85A52` 小方點 ＋ `0.6pt` `#5E7067` 短豎線 ＋ 右側 `Noto Serif TC` `9pt` 疏朗字樣「`神　思`」，`opacity: 0.16`，無英文）。
+
 ---
- 
-# Workflow & Modern Editorial PDF Architecture (雙引擎美學排版規範)
- 
-接收檔案後，請在後台靜默執行分析，並使用 Python 結合 **`PyMuPDF (fitz)`** 與 **`WeasyPrint`** 生成最終合併的 `/mnt/data/graded_report.pdf`：
- 
-### 第一階段：原卷真實紅筆直改與旁批對齊（使用 `PyMuPDF`）
-1. **建立右側旁批欄與首頁最終總分印章**：
-- 載入學生原卷每一頁（若為圖片則無損轉為 PDF 頁面），將頁面寬度向右擴展 **35%** 作為「閱卷旁批欄」（底色 `#FFF9F9`，左側邊界畫 `1.5pt` 硃砂紅實線 `#C83E37`）。
-- 頂部標題橫幅（如 `閱卷旁批 · 第 1 頁`）中的數字**必須使用標準西文字體 `helv`（Helvetica）渲染**，防止中文字體子集化導致頁碼數字消失或變形。
-- **首頁（第 1 頁）頂部**：在首頁旁批欄標題橫幅正下方，必須繪製雙線硃砂紅印章方框（`#C83E37`，白底 `#FFFDFD`），清晰標註 **`最終總分`** 及 **`X / Y 分`**（數字強制使用 `helv` 粗體）。
-2. **卷面繪製紅筆符號與間線（必須執行）**：
-- 透過文字區塊座標或影像輪廓偵測（針對手寫筆跡區域），定位學生每題作答的實際位置。
-- 使用 `page.new_shape()` 以老師紅筆色（RGB: `0.78, 0.24, 0.22`，線寬 `1.5`）在原卷作答位置上**直接畫出紅筆直間線（或波浪間線）、`✓`、`✗`、`△` 符號**，讓卷面呈現真實老師批改筆跡。
-3. **旁批欄防重疊、數字分離與每頁最底總分框**：
-- 在右側旁批欄對應題號的 `y0` 高度，繪製圓角得分標籤與精簡旁批；題號與分數之間保留明確空格與分隔線，確保數字清晰美觀、卡片之間不重疊（題目卡片不可佔用底部 `48pt` 頁尾區域）。
-- **每頁最底必須顯示該頁總分**：於每一頁右側旁批欄的最底部（`y = page_height - 42pt` 至 `page_height - 12pt`），繪製獨立圓角方框與分隔線，清晰標示該頁所有題目的得分小計 **`本頁總分：A / B 分`**（所有數字強制使用 `helv` 字體渲染，確保各頁總分加總等於首頁的最終總分）。
- 
-### 第二階段：現代藝術刊物風診斷附頁（使用 `WeasyPrint` 生成 HTML 轉 PDF 後合併）
-請嚴格套用以下 CSS 設計系統（特別注意**西文數字字體優先**、**題號與分數分離膠囊**、刊頭 `.score-stamp` 顯示 **`最終總分：X / Y 分`**、以及 **`總評及建議` 精簡框**）：
- 
+
+# Workflow & Architecture (雙引擎美學排版規範)
+
+1. **第一階段（`PyMuPDF` 原卷直改與右側旁批）**：
+   - 無損載入學生原卷頁面，右側擴展 35% 旁批欄；透過座標或影像筆跡輪廓定位作答區，直接繪製 `#B85A52` 批改筆跡與精簡旁批卡（卡片內所有分數膠囊強制 `white-space: nowrap`，防重疊及避開底部 `48pt` 總分區與右下角「神　思」水印）。
+2. **第二階段（`WeasyPrint` 莫蘭迪典雅刊物風診斷附頁）**：
+   - 嚴格採用以下純襯線莫蘭迪 HTML/CSS 設計系統（並加入純向量 SVG「各題得分分佈橫條圖」於總覽卡中，以圖表輔助視覺理解）：
+
 ```html
 <!DOCTYPE html>
 <html lang="zh-HK">
@@ -32501,266 +32526,209 @@ document.addEventListener('DOMContentLoaded', function() {
 <meta charset="UTF-8">
 <style>
 @page {
-size: A4;
-margin: 15mm 14mm;
-background-color: #FAF8F5;
-@bottom-right {
-content: "DSE 中國語文科 · 閱卷診斷報告 | 第 " counter(page) " 頁";
-font-family: "Helvetica Neue", "Arial", "Noto Sans TC", sans-serif;
-font-size: 8.5pt;
-color: #7A828A;
-letter-spacing: 0;
+  size: A4;
+  margin: 16mm 14mm 17mm 14mm;
+  background-color: #FAF8F4;
+  @top-left {
+    content: "神思 · 閱讀能力閱卷診斷報告";
+    font-family: "Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif;
+    font-size: 8.2pt;
+    color: #8A8478;
+    letter-spacing: 0.08em;
+  }
+  @bottom-right {
+    content: "第 " counter(page) " 頁 ／ 共 " counter(pages) " 頁";
+    font-family: "Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif;
+    font-size: 8.2pt;
+    color: #5E7067;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+  }
 }
-}
-/* 強制所有數字與英文優先使用現代俐落西文字體，徹底杜絕醜陋寬距數目字 */
-body, table, td, th, div, span, p, li {
-font-family: "Inter", "Helvetica Neue", "Arial", "Noto Sans TC", "PingFang HK", sans-serif;
-letter-spacing: 0;
-font-variant-numeric: tabular-nums;
+* { box-sizing: border-box; }
+body, table, td, th, div, span, p, li, h1, h2, h3 {
+  font-family: "Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif;
+  font-variant-numeric: tabular-nums;
 }
 body {
-background-color: #FAF8F5;
-color: #22252A;
-margin: 0;
-padding: 0;
-line-height: 1.65;
+  background-color: #FAF8F4;
+  color: #454A48;
+  margin: 0;
+  padding: 0;
+  line-height: 1.72;
+  font-size: 9.4pt;
 }
-.num {
-font-family: "Helvetica Neue", "Arial", sans-serif;
-font-weight: 700;
-letter-spacing: 0 !important;
-font-variant-numeric: tabular-nums;
+.sansi-watermark {
+  position: fixed;
+  top: 6mm;
+  right: 14mm;
+  display: inline-flex;
+  align-items: center;
+  gap: 5pt;
+  opacity: 0.22;
 }
-/* 刊頭設計 */
 .editorial-header {
-border-bottom: 2px solid #1F3A3D;
-padding-bottom: 12px;
-margin-bottom: 20px;
-display: flex;
-justify-content: space-between;
-align-items: flex-end;
+  border-top: 2pt solid #5E7067;
+  border-bottom: 0.8pt solid #E0DDD7;
+  padding: 12px 0;
+  margin-bottom: 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
 }
 .editorial-kicker {
-font-size: 8.5pt;
-letter-spacing: 1.5px;
-color: #C83E37;
-font-weight: 700;
-margin-bottom: 4px;
+  font-size: 8.2pt;
+  letter-spacing: 0.16em;
+  color: #8D6E63;
+  font-weight: 700;
+  margin-bottom: 4px;
 }
 .editorial-title {
-font-family: "Noto Serif TC", "Songti TC", serif;
-font-size: 19pt;
-font-weight: 700;
-color: #1F3A3D;
-margin: 0;
+  font-size: 19pt;
+  font-weight: 700;
+  color: #4B5C54;
+  letter-spacing: 0.06em;
+  margin: 0;
 }
 .score-stamp {
-border: 2px solid #C83E37;
-color: #C83E37;
-background: #FFFDFD;
-padding: 6px 14px;
-border-radius: 6px;
-font-weight: 700;
-font-size: 12pt;
-text-align: center;
+  border: 1.5pt solid #B85A52;
+  color: #B85A52;
+  background: #FDFCF8;
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 11.5pt;
+  letter-spacing: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
-/* 成績總覽極簡橫表 */
-.summary-card {
-background: #FFFFFF;
-border: 1px solid #E6E1D8;
-border-radius: 10px;
-padding: 14px 18px;
-margin-bottom: 22px;
+.summary-card, .q-card {
+  background: #FFFFFF;
+  border: 0.8pt solid #E0DDD7;
+  border-radius: 10px;
+  padding: 16px 20px;
+  margin-bottom: 18px;
 }
 .section-label {
-font-size: 10pt;
-font-weight: 700;
-color: #1F3A3D;
-margin-bottom: 10px;
-display: flex;
-align-items: center;
-}
-.section-label::before {
-content: "";
-display: inline-block;
-width: 4px;
-height: 14px;
-background: #C83E37;
-margin-right: 8px;
-border-radius: 2px;
+  font-size: 10.5pt;
+  font-weight: 700;
+  color: #4B5C54;
+  margin-bottom: 10px;
+  padding-left: 10px;
+  border-left: 3pt solid #8FA398;
 }
 .summary-table {
-width: 100%;
-border-collapse: collapse;
-font-size: 9.2pt;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9pt;
 }
 .summary-table th {
-text-align: left;
-color: #646B73;
-font-weight: 700;
-padding: 6px 8px;
-border-bottom: 1.5px solid #1F3A3D;
+  text-align: left;
+  color: #5E7067;
+  font-weight: 700;
+  padding: 6px 8px;
+  border-bottom: 1.2pt solid #8FA398;
 }
 .summary-table td {
-padding: 6px 8px;
-border-bottom: 1px solid #EFECE6;
-vertical-align: middle;
-}
-/* 長問答獨立設計卡片 */
-.q-card {
-background: #FFFFFF;
-border: 1px solid #E6E1D8;
-border-radius: 12px;
-padding: 18px 20px;
-margin-bottom: 22px;
+  padding: 6px 8px;
+  border-bottom: 0.6pt solid #EFECE6;
 }
 .q-card-header {
-display: flex;
-justify-content: space-between;
-align-items: center;
-border-bottom: 1px solid #EFECE6;
-padding-bottom: 10px;
-margin-bottom: 14px;
-}
-.q-title-group {
-display: flex;
-align-items: center;
-gap: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  border-bottom: 0.8pt solid #EDEAE2;
+  padding-bottom: 8px;
+  margin-bottom: 12px;
 }
 .q-badge {
-display: inline-block;
-background: #1F3A3D;
-color: #FFFFFF;
-font-size: 9.5pt;
-font-weight: 700;
-padding: 3px 10px;
-border-radius: 4px;
-}
-.q-type-tag {
-display: inline-block;
-background: #F2EFE9;
-color: #5A626A;
-font-size: 8.5pt;
-padding: 3px 8px;
-border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  background: #5E7067;
+  color: #FAF8F4;
+  font-size: 9pt;
+  font-weight: 700;
+  padding: 3px 11px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .q-score-pill {
-background: #FDF2F2;
-color: #C83E37;
-border: 1px solid #F3C6C4;
-font-weight: 700;
-font-size: 10pt;
-padding: 3px 12px;
-border-radius: 20px;
-white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  background: #FDF6F5;
+  color: #B85A52;
+  border: 0.8pt solid #E5C4C0;
+  font-weight: 700;
+  font-size: 9.2pt;
+  padding: 3px 11px;
+  border-radius: 20px;
+  letter-spacing: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .q-prompt {
-font-family: "Noto Serif TC", "Songti TC", serif;
-font-size: 10pt;
-font-weight: 700;
-color: #22252A;
-margin-bottom: 12px;
+  font-size: 10pt;
+  font-weight: 700;
+  color: #4B5C54;
+  margin-bottom: 10px;
 }
-/* 論點分區標題 */
-.arg-block {
-margin-top: 14px;
-break-inside: avoid;
-}
+.arg-block { margin-top: 12px; break-inside: avoid; }
 .arg-header {
-border-left: 3.5px solid #C83E37;
-padding-left: 10px;
-margin-bottom: 8px;
-font-size: 9.8pt;
-font-weight: 700;
-color: #1F3A3D;
+  border-left: 3pt solid #94A7B5;
+  padding-left: 10px;
+  margin-bottom: 8px;
+  font-size: 9.6pt;
+  font-weight: 700;
+  color: #4B5C54;
 }
-/* 無直框線四欄視覺對照網格 */
 .compare-grid {
-width: 100%;
-table-layout: fixed;
-border-collapse: separate;
-border-spacing: 0 6px;
-font-size: 9pt;
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 6px 6px;
+  margin: 0 -6px;
+  font-size: 9pt;
 }
 .compare-grid th {
-text-align: left;
-font-size: 8.5pt;
-color: #646B73;
-font-weight: 700;
-padding: 0 10px 4px 10px;
-border-bottom: 1px solid #E6E1D8;
+  text-align: left;
+  font-size: 8.6pt;
+  color: #5E7067;
+  font-weight: 700;
+  padding: 2px 10px 6px 10px;
+  border-bottom: 0.8pt solid #E0DDD7;
 }
-.compare-grid tr {
-break-inside: avoid;
-}
-.compare-grid td {
-vertical-align: top;
-padding: 9px 10px;
-line-height: 1.55;
-}
-.col-dim {
-width: 13%;
-font-weight: 700;
-color: #1F3A3D;
-background: #F4F6F6;
-border-radius: 6px 0 0 6px;
-}
-.col-stu {
-width: 27%;
-background: #F8F6F2;
-color: #3E4349;
-}
-.col-model {
-width: 38%;
-background: #FFFFFF;
-border-top: 1px solid #EAE6DF;
-border-bottom: 1px solid #EAE6DF;
-border-left: 2.5px solid #1F3A3D;
-color: #1A1D20;
-}
-.col-note {
-width: 22%;
-background: #FFF9F8;
-color: #8E2823;
-font-size: 8.6pt;
-border-radius: 0 6px 6px 0;
-}
-mark {
-background: linear-gradient(transparent 58%, #FCE38A 58%);
-color: inherit;
-padding: 0 2px;
-font-weight: 600;
-}
-/* 總評及建議（極簡一語中的卡片） */
+.compare-grid tr { break-inside: avoid; }
+.compare-grid td { vertical-align: top; padding: 9px 10px; line-height: 1.6; text-align: justify; }
+.col-dim { width: 14%; font-weight: 700; color: #4B5C54; background: #F4F1EA; border-radius: 6px; }
+.col-stu { width: 27%; background: #FAF8F4; color: #555956; border-radius: 6px; }
+.col-model { width: 37%; background: #FFFFFF; border: 0.6pt solid #E6E1D8; border-left: 2.2pt solid #8FA398; color: #3D4240; border-radius: 6px; }
+.col-note { width: 22%; background: #FDF6F5; color: #8A4A44; font-size: 8.6pt; border-radius: 6px; }
+mark { background: linear-gradient(transparent 56%, #EFE0AF 56%); color: inherit; padding: 0 2px; font-weight: 700; }
 .master-comment {
-background: #1F3A3D;
-color: #FAF8F5;
-border-radius: 10px;
-padding: 16px 20px;
-margin-top: 12px;
-break-inside: avoid;
+  background: #5E7067;
+  color: #FAF8F4;
+  border-radius: 10px;
+  padding: 16px 20px;
+  margin-top: 12px;
+  break-inside: avoid;
 }
 .master-comment h3 {
-font-family: "Noto Serif TC", "Songti TC", serif;
-color: #FCE38A;
-font-size: 11.5pt;
-margin: 0 0 8px 0;
+  color: #EFE0AF;
+  font-size: 11.5pt;
+  margin: 0 0 8px 0;
+  letter-spacing: 0.06em;
 }
-.master-comment ul {
-margin: 0;
-padding-left: 18px;
-font-size: 9.3pt;
-line-height: 1.65;
-}
-.master-comment li {
-margin-bottom: 4px;
-}
+.master-comment ul { margin: 0; padding-left: 18px; font-size: 9.2pt; line-height: 1.7; }
+.master-comment li { margin-bottom: 4px; }
 </style>
 </head>
 <body>
-<!-- 依序填入：1. editorial-header（內含 .score-stamp 顯示「最終總分：X / Y 分」）、2. summary-card、3. 每道 3 分或以上題目的 q-card（題號 .q-badge 與分數 .q-score-pill 必須分開放置）、4. master-comment（標題嚴格為「總評及建議」，限 3 點各一句短語） -->
+<!-- 依序填入：1. 固定純中文「神　思」水印、2. editorial-header（含最終總分印章）、3. summary-card（含題目得分表與極簡純向量 SVG 得分比例棒形圖）、4. 每道 3 分或以上題目的 q-card（含滿分示範）、5. master-comment（總評及建議） -->
 </body>
-</html>```
+</html>
 </script>
 
 
@@ -37104,7 +37072,76 @@ document.addEventListener('DOMContentLoaded', function () {
 })();
 </script>
 
-	
+
+<!-- === 閱讀原卷批改：MP4 粵語解說影片覆寫指令（排版對齊＋講評差異＋閱讀材料原圖尋證） === -->
+<script type="text/plain" id="examGradingMp4Prompt">
+======================================================================
+【輸出形式覆寫指令：閱讀原卷批改 ‧ 莫蘭迪典雅 MP4 粵語解說影片（上限 10 分鐘）】
+======================================================================
+本次用家選擇輸出 **MP4 解說影片**（不輸出獨立 PDF 作為最終交件，改為先在後台完整生成莫蘭迪 PDF 作為視覺基底，再製作成影片）。你必須嚴格遵守以下全部規格：
+
+1. **先完整生成原閱讀卷 PDF 基底與「閱讀材料」原圖高光截圖（極度重要）**：
+   - 先於後台執行上方完整流程，於 `/tmp/base_reading_graded.pdf` 產出整份莫蘭迪 PDF 批改報告（所有原卷批改與右側旁批、首頁總分與每頁底總分、莫蘭迪診斷附頁及滿分示範）。
+   - **滿分答案來源鐵律（再強調）**：若附件有「教師會議檔案」且包含上品／高分示例，直接採用整理為「滿分示範」；若無教師會議檔案，絕不可照抄僅屬方向大綱的「評分參考」，必須根據評分參考方向並結合閱讀材料具體內容另擬完整、具體而充實的滿分示範答案。
+   - **閱讀材料原圖尋證截圖製作（課外白話文、課外文言文及所有附上之閱讀材料必做，無論選擇題、短答或長問答均適用）**：
+     * 對於用家上傳的「閱讀材料」原稿（PDF 或圖片），必須先以 200–250 DPI 定位每道題目**文本依據所在的具體段落與句段座標**。
+     * 利用 `PyMuPDF` 在該閱讀材料原稿上，為對應依據句段加上柔和莫蘭迪高光（`#EFE0AF`，`opacity=0.35`）或莫蘭迪灰綠／豆沙紅標示框（`#8FA398` / `#B85A52`），再裁切出上下文清晰、字跡銳利的**「閱讀材料原圖局部截圖」**（保留該段與段號以便識別）。
+     * 若該題屬十二指定範文或用家僅以純文字貼入篇章而無圖片原稿，則以 `WeasyPrint` 將相關段落渲染為莫蘭迪典雅原稿書頁卡片並加上高光標記代替。
+
+2. **絕對排版對齊與膠囊防折行規則（必須嚴格套用下方 HTML/CSS 結構，禁止自由亂改）**：
+   - **對比卡表頭與內文絕對垂直對齊**：在製作「滿分答案雙欄／三欄對比幕」時，**絕對不可將表頭文字放在獨立 `<div>` 而內容放在另一個 `<div>`**，必須使用**單一 CSS Grid 容器**同時容納表頭列與內容列（或單一 `<table style="table-layout: fixed;">`），並設 `gap: 8px 14px;`（行距僅 `8px`，不可留出巨大空白）。範例如下，必須照搬結構：
+     ```css
+     .cmp-grid {
+       display: grid;
+       grid-template-columns: 15% 37% 48%; /* 兩欄對比時改為 46% 54% */
+       gap: 8px 14px;
+       width: 100%;
+       align-items: stretch;
+     }
+     .cmp-th {
+       font-size: 10pt; font-weight: 700; color: #5E7067;
+       padding: 0 12px 6px 12px;
+       border-bottom: 1pt solid #E0DDD7;
+       text-align: left;
+     }
+     .cmp-cell {
+       padding: 14px 16px; border-radius: 8px;
+       font-size: 11.5pt; line-height: 1.72; text-align: justify;
+     }
+     ```
+   - **右側旁批卡片與所有分數／狀態膠囊嚴禁折行**：
+     * 所有膠囊（例如 `部分得分`、`2/4 分`、`滿分`）必須強制加上 `white-space: nowrap; flex-shrink: 0; display: inline-flex; align-items: center;`，標題列設 `display: flex; justify-content: space-between; align-items: center; flex-wrap: nowrap; gap: 8px;`，並使用**半形斜線 `/`**（如 `2/4 分`），**嚴禁折成兩行（例如絕不可出現 `部分得 / 分` 或 `2 / 4 / 分`）**！
+
+3. **講評核心鐵律：禁止照讀滿分示範，必須具體分析「兩者差異與失分原因」**：
+   - **嚴禁照本宣科朗讀答案！** 展示「滿分示範對比幕」時，學生用眼睛已經看得到右欄的滿分示範文字，老師的粵語旁白**絕對不可從頭到尾逐字照讀滿分示範**！
+   - 旁白必須把全部時間用來做**高含金量的「對比講評」**：
+     1. 先肯定學生原答案**已經寫對、拿到了哪些分數點**（例如：「你已經準確捕捉到……」）；
+     2. 緊接著明確點破**學生原文與滿分示範的具體差異在哪裡、為何會失分**（例如：「但只拿到 2 分而失掉另外 2 分，關鍵差在兩處：第一，你只停留在……的表面詞語，沒有扣緊閱讀材料中……這層核心界定；第二，舉醫生為例時欠缺……的具體行為體現，結論就顯得空泛」）；
+     3. 簡要點出滿分示範用螢光高光標示的 1 至 2 處關鍵字句如何補齊邏輯漏洞，讓學生真正學懂「點樣改、點解失分」。
+
+4. **時間上限與「左原稿 ‧ 閱讀材料原圖尋證 ‧ 右旁批／圖表」逐題結構（嚴格 <= 10 分鐘／600 秒）**：
+   - 依試卷題數動態控制總時長，**嚴格不超過 `10 分鐘（600 秒）`**（一般約 4 至 8 分半鐘，全粵語自然口語講稿約 1,100 至 2,100 字）。
+   - 嚴格依照以下脈絡編排：
+     * **階段 0｜典雅開場（約 8 至 10 秒）**：暖宣紙白 `#FAF8F4` 極簡封面（純襯線標題、純中文「`神　思`」落款水印），老師自然開場。
+     * **階段 1｜逐題拆解（依題號順序推進）**：
+       1. **選擇題／判斷題／1 至 2 分短答題**：
+          - 畫面結合「**左：答卷原題與學生作答** ＋ **中／左下：閱讀材料原圖局部截圖（高光標示依據句段）** ＋ **右：精簡莫蘭迪旁批卡**」（或分為「先看原卷作答與得分 ➔ 隨即展開閱讀材料原圖尋證卡」兩小幕，確保文字大而清晰不擠迫）。
+          - 旁白簡短明快即可，但**必須對照畫面上的閱讀材料原圖截圖**，明確讀出並指出文中哪一句、哪一處情節支持正確答案，絕不可只報選項字母或說得太籠統。
+       2. **3 分或以上問答題（全片重中之重，圖表＋原圖尋證＋差異對比講評）**：
+          - **幕 A｜左原稿 ‧ 右評核維度圖表**：左側放大聚焦該題學生原卷手寫作答；右側透過 `WeasyPrint` 渲染**簡潔視覺圖表**（例如以「立場／主題句／文本依據／闡釋」四維度狀態色塊條或燈號矩陣 ＋ 得分膠囊），直觀展示哪一維度取分、哪一維度欠缺，不堆砌瑣碎長文字。
+          - **幕 B｜閱讀材料原圖尋證幕**：清晰展示從「**閱讀材料**」原稿裁切出來的高清局部原圖（已用 `#EFE0AF` 高光標出該題所有採分依據句），旁側只配 1 條簡明箭頭／短標註，老師帶學生親自從原圖中找出答題線索與得分關鍵詞。
+          - **幕 C｜「學生原文 vs 滿分示範」對比講評幕**：使用上述對齊鎖死的單一 Grid 雙欄／三欄對比卡完整呈現「論點層次｜學生原文｜滿分示範（已標 `<mark>` 重點）」，老師**絕不照讀滿分示範**，而是專注拆解兩者差異、為何得分及為何失分。
+     * **階段 2｜總評結算與得分圖表（約 40 至 55 秒）**：
+       - 畫面呈現莫蘭迪總評視覺頁：頂部總分印章（`最終總分：X/Y 分`）＋ **各題得分與滿分對比橫向棒形圖（純向量 SVG）** ＋ 簡潔凝練的 **2 至 3 點「總體表現與改善方向」**（每點 1 句，零碎字）。
+       - 旁白總結全卷強項、失分重心及後續溫習改善方向。
+
+5. **統一典雅襯線字體、極簡「無碎字」視覺、單行字幕與「神思」水印（1920×1080，16:9）**：
+   - **禁止使用 Pillow（`PIL.ImageDraw`）或 `ffmpeg drawtext` 畫字**；封面、章節條、旁批卡、圖表、對比幕及字幕一律透過 `WeasyPrint`（`<html lang="zh-HK">`）及純向量 SVG 渲染。
+   - **統一字體與莫蘭迪配色**：全片文字一律使用 **`"Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif`**（與實用文 MP4 影片及 PDF 報告完全一致，絕不混用黑體）；底色 `#FAF8F4`，深灰綠 `#4B5C54` / `#5E7067`，灰綠 `#8FA398`，霧霾藍 `#94A7B5`，豆沙鐵鏽紅 `#B85A52`，奶茶棕 `#8D6E63`，淺卡其邊框 `#E0DDD7`。
+   - **去碎片化與純中文禁令**：畫面、圖表、講稿與字幕**嚴禁出現任何英文單字（除題目選項 `A B C D` 外）、嚴禁出現任何括號、嚴禁使用 Emoji、嚴禁提及具體老師名字**；減少多餘小標籤與碎塊，確保畫面疏朗專注。
+   - **字幕與音畫同步**：使用 `edge-tts`（`zh-HK-WanLungNeural` 或 `zh-HK-HiuMaanNeural`，語速 `+5%`，環境受限時降級備援 TTS）合成並以 `ffprobe` 對齊時間軸；字幕保留完整中文標點（逗號、頓號、句號、問號），每條控制在 **`22 至 32 個中文字（含標點）`** 左右，CSS 強制 **`white-space: nowrap;`** 鎖死單行顯示不折行。
+   - 封面及頂部透明疊加層右上角置入純中文 **`神　思`** 落款水印，畫面底端配 `2px` 莫蘭迪灰綠進度線；最終合成並輸出唯一檔案 **`/mnt/data/reading_full_graded_report.mp4`** 並提供下載連結。
+</script>
 	
 	
 </body>
