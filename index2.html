@@ -35085,6 +35085,20 @@ Execution Protocol（自動化執行流程）
             <textarea id="narrativeFullArticleInput" class="no-modal-editor" rows="5" placeholder="可貼上文字，或點擊右上角 OCR..." style="width: 100%; padding: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; resize: vertical;"></textarea>
         </div>
 
+		<!-- 4. 輸出形式 (二選一卡片) -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">輸出形式</label>
+        <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 22px;">
+            <div class="gemini-ui-card active" onclick="selectNarrativeFullOutputMode('pdf', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+                <span style="font-size: 0.85rem;">PDF</span>
+            </div>
+            <div class="gemini-ui-card" onclick="selectNarrativeFullOutputMode('mp4', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+                <span style="font-size: 0.85rem;">MP4</span>
+            </div>
+        </div>
+        <input type="hidden" id="narrativeFullOutputMode" value="pdf">
+
         <!-- 送出按鈕 (沿用現有私隱視窗流程) -->
         <button onclick="submitToNarrativeFullGrading()" class="btn-action" style="width: 100%; padding: 12px; background-color: #8fa398; font-size: 1.1rem; justify-content: center; box-shadow: 0 4px 10px rgba(143, 163, 152, 0.4);">
             <i class="fas fa-magic" style="margin-right: 8px;"></i> 複製指令並跳轉
@@ -35106,6 +35120,14 @@ const NARRATIVE_FULL_REVIEWER_PREFS = {
     'ms_chan': 'Ms Chan｜評分取向（敘事抒情）：對多用修辭的文章特別有好感。喜歡「特別的題材」，若取材新穎，可在「取材」分數上給予加分。非常看重文章是否有明確的「扣題小段」。',
     'jiang_laoshi': '江老師｜評分取向（敘事抒情）：對扣題比較嚴謹。要求多用修辭及詞匯豐富。特別喜歡文章對某些關鍵「畫面」有詳細的特寫刻劃，這會影響「取材」和「詳略」分數。立意段要清晰具體。對取材的新穎度也有一定要求。'
 };
+
+
+	function selectNarrativeFullOutputMode(mode, el) {
+    document.getElementById('narrativeFullOutputMode').value = mode;
+    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
+    cards.forEach(card => card.classList.remove('active'));
+    el.classList.add('active');
+}
 
 function selectNarrativeFullInputMode(mode, el) {
     document.getElementById('narrativeFullInputMode').value = mode;
@@ -35161,8 +35183,53 @@ function submitToNarrativeFullGrading() {
         finalPrompt += `\n=== 待批改學生文章（附件提供）===\n（請讀取我隨後以附件形式上傳的學生手寫原卷 PDF 或圖片；務必 100% 保留原卷手寫頁面外觀，於原卷上豐富施加 Highlight 螢光標記、Tick 勾號、底線間線及圓圈正字等老師真實批改符號，並向右擴展 35% 旁批欄。請同時實際審視卷面手寫字體端正度與實際數算全篇錯別字數量。）\n`;
     }
 
-    finalPrompt += `\n【終極執行確認】嚴禁在對話框傾倒長篇批改文字代替檔案；必須在後台執行 Python 程式碼（PyMuPDF + WeasyPrint）產出唯一合併完成的單一 PDF 檔案 \`/mnt/data/narrative_full_graded_report.pdf\` 並提供下載連結。`;
+   const outputMode = document.getElementById('narrativeFullOutputMode')?.value || 'pdf';
 
+if (outputMode === 'mp4') {
+        const ttsVoiceHint = (reviewerVal === 'ms_chan')
+            ? 'zh-HK-HiuMaanNeural（自然親切香港女聲）'
+            : 'zh-HK-WanLungNeural（自然沉穩香港男聲）';
+        const spokenToneHint = (toneVal === 'chen')
+            ? '以真實、貼地、親切而偶帶幽默提點嘅香港老師口吻講解，自然生動，但講稿內嚴禁出現 Emoji 或口頭讀出符號。'
+            : '以溫和、專業而真誠嘅香港中文科老師面談口吻講解，似平時一對一跟學生逐頁睇卷咁自然。';
+
+        finalPrompt += `
+
+======================================================================
+【輸出形式覆寫指令：文藝極簡 MP4 粵語解說影片模式（約 3 分半鐘）】
+======================================================================
+本次用家選擇輸出 **MP4 解說影片**（不輸出獨立 PDF 作為最終交件，改為先在後台完整生成三層 PDF 作為影片視覺基底，再依指定教學脈絡製作成影片）。你必須嚴格遵守以下規格：
+
+1. **先完整生成原 PDF 基底，保留原稿及批改視覺細節（極度重要）**：
+   - 你必須先在後台執行上方「層次一、層次二、層次三」的**完整流程**，於 \`/tmp/base_graded_report.pdf\` 產出整份三層批改報告（包含：所有學生原稿頁面連全部紅筆批改、Highlight、底線、旁批卡；完整《作文評核表》與 3 個圈選重點及旁批卡；完整現代藝術總評附頁連四柱棒形圖、六維雷達圖、四大範疇總表及扣題分析表）。
+   - 生成 PDF 時，請在 Python 程式中**精確記錄《作文評核表》上 3 個圈選重點 \`1\`、\`2\`、\`3\` 各自對應的座標，以及原稿每一頁對應標記 \`1\`、\`2\`、\`3\` 的段落與旁批卡垂直座標**，供後續影片鏡頭精準聚焦使用。
+   - 將該 PDF 每一頁以高解析度（200 DPI）匯出為圖片，確保學生原稿筆跡與批改內容清晰完整，不省略任何版面元素。
+
+2. **影片解說核心脈絡（以評核表 3 個核心重點為主線，約 3 分 30 秒 / 200–220 秒）**：
+   - 請先撰寫一份約 **920 至 1,020 字** 的全粵語口語講稿（${spokenToneHint}），必須使用純正自然香港廣東話口語（例如：「同學你好」、「我哋用張評核表嘅三個重點，返去睇下你篇原稿」、「先睇第一點……」、「嗱，返去你原稿呢段睇下……」、「最後睇埋分數同總評」），**嚴禁書面語腔調**；講稿中不可包含括號、星號或 Emoji。
+   - **鏡頭與講解順序必須嚴格依照以下 5 段式脈絡編排（絕不逐頁平鋪直敘，亦絕不漏掉原稿實例）**：
+     * **段落 0｜文藝開場引入（約 10 至 12 秒）**：
+       暖宣紙白 \`#F8F6F1\` 極簡封面卡（顯示題目、閱卷員視角），老師簡短開場，預告將圍繞《作文評核表》鎖定嘅 3 個核心重點，結合原稿例子同你逐點分析。
+     * **段落 1｜核心重點一：評核表定調 ➔ 原稿實例分析（約 45 至 55 秒）**：
+       1. 先展示《作文評核表》並**平滑放大聚焦至圈選重點 \`1\` 及其右側旁批卡 \`1\`**（約 12–15 秒），由老師點明第一個核心重點（例如立意深度、扣題小段或全文詳略等）嘅整體評估。
+       2. 隨即切換至**學生原稿對應頁面**，鏡頭平滑移動並聚焦至標記了編號 \`1\` 的原稿相關情節、Highlight／底線位置及右側旁批卡 \`1\`（約 33–40 秒），老師直接用原稿入面嘅具體情節、寫法或細節做例子，深入剖析點解呢點做得好或者邊度出現不足。
+     * **段落 2｜核心重點二：評核表定調 ➔ 原稿實例分析（約 45 至 55 秒）**：
+       1. 切回《作文評核表》，**平滑聚焦至圈選重點 \`2\` 及其右側旁批卡 \`2\`**（約 12–15 秒），交代第二個核心重點。
+       2. 隨即切換至**學生原稿對應頁面**（若跨頁可順暢切換），聚焦標記編號 \`2\` 的原稿句段及旁批卡 \`2\`（約 33–40 秒），同樣以原稿具體情節為證據逐層分析。
+     * **段落 3｜核心重點三：評核表定調 ➔ 原稿實例分析（約 45 至 55 秒）**：
+       1. 切回《作文評核表》，**平滑聚焦至圈選重點 \`3\` 及其右側旁批卡 \`3\`**（約 12–15 秒），交代第三個核心重點。
+       2. 隨即切換至**學生原稿對應頁面**，聚焦標記編號 \`3\` 的原稿段落及旁批卡 \`3\`（約 33–40 秒），結合原稿具體描寫或佈局作實例講解。
+     * **【口頭解說減噪鐵律】**：原稿畫面上雖然保留紅筆錯字圓圈與標點批注以維持批改完整性，但**老師粵語旁白全程絕對不要解說任何錯別字、標點符號或瑣碎語法問題**，把時間留給三大重點與總結。
+     * **段落 4｜報告分數 ＋ 總評優缺點建議 ＋ 扣題分析（約 45 至 55 秒）**：
+       1. **簡明報告分數（約 10 秒）**：展示總評附頁的「分數銘牌、四柱棒形圖與六維雷達圖」，圖表**無須逐項詳盡拆讀**，直接清楚報告最終總分（幾多／100 分）及 DSE 等級，簡略點出整體能力分佈即可。
+       2. **核心總評與扣題分析（約 35–45 秒）**：畫面切換／平滑帶過「四大範疇總評與扣題分析表」，老師作高濃縮口語總結：**清楚歸納全篇最重要嘅優點、最關鍵嘅缺點，提出具體可執行嘅改寫／修改建議，並重點講解對扣題嘅分析（例如係咪做到立意主導、邊部分扣得準、邊部分偏離或可以點深化）**，最後給予鼓勵作結。
+
+3. **文藝極簡視覺美學與音畫同步（1920×1080 Full HD，16:9）**：
+   - **音訊合成**：優先使用 \`edge-tts\` 配合香港粵語神經網絡語音（推薦 \`${ttsVoiceHint}\`，語速可微調 \`+5%\`；若環境無法連線再降級使用備援 TTS），為上述 5 個段落分別生成獨立音檔並以 \`ffprobe\` 精確量度實際秒數，確保**音畫 100% 同步**，切換《作文評核表》與原稿鏡頭時機與老師說話完全對齊。
+   - **極簡文藝畫風**：全片畫布統一採用 **\`#F8F6F1\` 暖棉宣紙底色**、\`#182C2E\` 松煙深青細線邊界與襯線標題（\`Noto Serif TC\`）、\`#C4362F\` 硃砂紅極簡章節標籤（如 \`重點 01 · 評核表\` / \`重點 01 · 原稿實例\` / \`總評與扣題分析\`）。
+   - 被展示的原卷、評核表與總評頁面加上淡雅柔邊陰影；鏡頭於全景與局部之間平滑過渡（約 \`0.4 秒\` 淡入淡出及緩慢推拉），畫面最底端保留乾淨留白區顯示繁體粵語字幕與一條 \`2px\` 極細進度線。
+   - **嚴禁在對話框傾倒長篇批改文字**；必須以 Python 結合 \`ffmpeg\`（或 \`moviepy\`）實際渲染合成唯一檔案 **\`/mnt/data/narrative_full_graded_report.mp4\`** 並提供下載連結。`;
+    }
     // 暫存指令並彈出與神思一致的私隱提醒視窗
     window._pendingExamGradingPrompt = finalPrompt;
     const privacyModal = document.getElementById('examPrivacyModal');
