@@ -13362,6 +13362,888 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         };
       })();
 
+
+
+
+
+
+            // =====================================================
+      // 一鍵貼上版：新增「圖片」模式按鍵（保留大片色塊）＋ 幼細文字強化
+      // =====================================================
+      (() => {
+        document.head.insertAdjacentHTML('beforeend', `<style>
+          .drawer-tools-grid { flex-wrap: wrap; }
+          .drawer-tools-grid .mech-key { min-width: 42px; padding: 0 5px; }
+        </style>`);
+
+        let pictureEnabled = false;
+
+        // 1. 拍攝頁「自動」旁新增「圖片」鍵（預設關閉）
+        const deckLeft = btnToggleAuto.parentElement;
+        deckLeft.style.gap = '6px';
+        const btnTogglePic = document.createElement('button');
+        btnTogglePic.id = 'btnTogglePic';
+        btnTogglePic.className = 'mech-key has-lamp green-lamp';
+        btnTogglePic.setAttribute('aria-label', 'Picture Mode');
+        btnTogglePic.style.height = '48px';
+        btnTogglePic.style.minWidth = '50px';
+        btnTogglePic.innerHTML = `
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <circle cx="8.5" cy="9.5" r="1.5" />
+            <path d="M21 16l-5-5-4.5 4.5-2.5-2.5L3 19" />
+          </svg>
+          <span class="key-label">圖片</span>
+        `;
+        deckLeft.appendChild(btnTogglePic);
+
+        btnTogglePic.addEventListener('click', () => {
+          pictureEnabled = !pictureEnabled;
+          btnTogglePic.classList.toggle('active', pictureEnabled);
+          playTone(pictureEnabled ? 780 : 540, 0.04, 0.07);
+        });
+
+        // 2. 檢視頁「調校」內新增「圖片」鍵
+        const drawerGroups = editMoreDrawer.querySelectorAll('.drawer-sub-group');
+        const rightGroup = drawerGroups[drawerGroups.length - 1];
+        const btnEditPic = document.createElement('button');
+        btnEditPic.id = 'btnEditPic';
+        btnEditPic.className = 'mech-key has-lamp green-lamp';
+        btnEditPic.setAttribute('aria-label', 'Picture Mode');
+        btnEditPic.innerHTML = btnTogglePic.innerHTML;
+        rightGroup.insertBefore(btnEditPic, btnFrameMargin);
+
+        const _origSyncEd = syncEditorControls;
+        syncEditorControls = function () {
+          _origSyncEd();
+          const page = getCurrentPage();
+          if (!page) return;
+          const isPic = Boolean(page.pictureMode);
+          btnEditPic.classList.toggle('active', isPic);
+          const bwActive = Boolean(page.bwClean) && !isPic;
+          btnEditBW.classList.toggle('active', bwActive);
+          editBwStrengthSlider.disabled = !bwActive;
+          editBwSliderRow.style.opacity = bwActive ? '1' : '0.38';
+        };
+
+        btnEditPic.addEventListener('click', async () => {
+          const page = getCurrentPage();
+          if (!page) return;
+          page.pictureMode = !page.pictureMode;
+          syncEditorControls();
+          await processPage(page, { encodeBlob: true });
+          renderFilmstrips();
+          renderEditorCanvas();
+        });
+
+        btnEditBW.addEventListener('click', () => {
+          const page = getCurrentPage();
+          if (!page || !page.pictureMode) return;
+          page.pictureMode = false;
+          page.bwClean = false;
+        }, true);
+
+        btnApplyAll.addEventListener('click', () => {
+          const cur = getCurrentPage();
+          if (!cur) return;
+          for (const p of scannedPages) p.pictureMode = Boolean(cur.pictureMode);
+        }, true);
+
+        // 開啟「圖片」模式時，純圖無字也能自動對焦拍攝
+        const _prevPicVisionMsg = _seedWorkerV2.onmessage;
+        _seedWorkerV2.onmessage = (e) => {
+          const msg = e.data;
+          if (msg && msg.type === 'visionResult' && pictureEnabled && currentView === 'camera') {
+            if (msg.textChecked && !msg.rawHasText && (!autoCropEnabled || liveHasQuad || msg.found)) {
+              if (_prevPicVisionMsg) _prevPicVisionMsg({ data: { ...msg, rawHasText: true } });
+              return;
+            }
+          }
+          if (_prevPicVisionMsg) _prevPicVisionMsg(e);
+        };
+
+        const calcThinInkParams = (strength) => {
+          const sNorm = clamp((strength - 15) / 70, 0, 1);
+          const blackCut = 0.42 + sNorm * 0.22;
+          const whiteCut = 0.94 - sNorm * 0.04;
+          const span = Math.max(0.16, whiteCut - blackCut);
+          const inkGamma = 2.6 + sNorm * 0.8;
+          return { blackCut, span, inkGamma };
+        };
+
+        // 3. WebGPU 修訂（支援圖片模式 -2.0 + 幼細文字強化）
+        if (typeof WebGPUBackend !== 'undefined') {
+          const _origGPUInit = WebGPUBackend.prototype.initPipelines;
+          WebGPUBackend.prototype.initPipelines = function () {
+            _origGPUInit.call(this);
+            const d = this.device;
+            const quadVertWGSL = `
+              struct VSOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, };
+              @vertex fn vsMain(@builtin(vertex_index) vid: u32) -> VSOut {
+                var p = array<vec2<f32>, 4>(vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0));
+                var u = array<vec2<f32>, 4>(vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 1.0));
+                var out: VSOut; out.pos = vec4<f32>(p[vid], 0.0, 1.0); out.uv = u[vid]; return out;
+              }`;
+
+            const finalMod = d.createShaderModule({
+              code: quadVertWGSL + `
+                struct BwU { baseBlack: f32, baseWhite: f32, baseGamma: f32, isBw: f32, dims: vec4<f32>, };
+                struct AutoBg { minBg: f32, refPaper: f32, pad0: f32, pad1: f32, };
+                @group(0) @binding(0) var samp: sampler;
+                @group(0) @binding(1) var srcTex: texture_2d<f32>;
+                @group(0) @binding(2) var bgTex: texture_2d<f32>;
+                @group(0) @binding(3) var<uniform> bw: BwU;
+                @group(0) @binding(4) var<uniform> abg: AutoBg;
+                fn lumaAt(ix: i32, iy: i32, maxX: i32, maxY: i32) -> f32 {
+                  let c = textureLoad(srcTex, vec2<i32>(clamp(ix, 0, maxX), clamp(iy, 0, maxY)), 0);
+                  return c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+                }
+                @fragment fn fsMain(@location(0) uv: vec2<f32>, @builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+                  let cx = i32(pos.x); let cy = i32(pos.y);
+                  let maxX = i32(bw.dims.x) - 1; let maxY = i32(bw.dims.y) - 1;
+                  let c11 = textureLoad(srcTex, vec2<i32>(clamp(cx, 0, maxX), clamp(cy, 0, maxY)), 0).rgb;
+                  let g00 = lumaAt(cx - 1, cy - 1, maxX, maxY); let g10 = lumaAt(cx, cy - 1, maxX, maxY); let g20 = lumaAt(cx + 1, cy - 1, maxX, maxY);
+                  let g01 = lumaAt(cx - 1, cy, maxX, maxY); let g11 = c11.r * 0.299 + c11.g * 0.587 + c11.b * 0.114; let g21 = lumaAt(cx + 1, cy, maxX, maxY);
+                  let g02 = lumaAt(cx - 1, cy + 1, maxX, maxY); let g12 = lumaAt(cx, cy + 1, maxX, maxY); let g22 = lumaAt(cx + 1, cy + 1, maxX, maxY);
+                  let blur = (g00 + g10 + g20 + g01 + g11 + g21 + g02 + g12 + g22) / 9.0;
+                  let diff = g11 - blur;
+                  let sharpen = select(0.0, diff * 1.15, abs(diff) > 0.008);
+                  let sharpGray = clamp(g11 + sharpen, 0.0, 1.0);
+                  let localBg = textureSample(bgTex, samp, uv).r;
+                  let effBg = max(localBg, abg.minBg);
+                  if (bw.isBw < -1.5) {
+                    let picGain = clamp(0.94 / max(abg.refPaper, 0.62), 1.0, 1.32);
+                    let picRGB = clamp((c11 + vec3<f32>(sharpen * 0.40)) * picGain, vec3<f32>(0.0), vec3<f32>(1.0));
+                    return vec4<f32>(picRGB, 1.0);
+                  }
+                  if (bw.isBw > 0.5) {
+                    let ratio = sharpGray / effBg;
+                    let shadowFactor = clamp((abg.refPaper - effBg) / max(0.15, abg.refPaper), 0.0, 1.0);
+                    let localBlack = min(0.72, bw.baseBlack + 0.05 * shadowFactor);
+                    let localSpan = max(0.18, bw.baseWhite - localBlack);
+                    let t = clamp((ratio - localBlack) / localSpan, 0.0, 1.0);
+                    let curved = 0.30 * t + 0.70 * (t * t * (3.0 - 2.0 * t));
+                    let outVal = pow(curved, bw.baseGamma);
+                    return vec4<f32>(outVal, outVal, outVal, 1.0);
+                  }
+                  let minGain = select(1.0, 0.45, bw.isBw < -0.5);
+                  let shWeight = select(0.5, 1.0, bw.isBw < -0.5);
+                  let gain = clamp(abg.refPaper / effBg, minGain, 6.0);
+                  let outRGB = clamp((c11 + vec3<f32>(sharpen * shWeight)) * gain, vec3<f32>(0.0), vec3<f32>(1.0));
+                  return vec4<f32>(outRGB, 1.0);
+                }`
+            });
+            this.finalExportPipeline = d.createRenderPipeline({
+              layout: 'auto',
+              vertex: { module: finalMod, entryPoint: 'vsMain' },
+              fragment: { module: finalMod, entryPoint: 'fsMain', targets: [{ format: 'rgba8unorm' }] },
+              primitive: { topology: 'triangle-strip' }
+            });
+
+            const inkEqMod = d.createShaderModule({
+              code: quadVertWGSL + `
+                struct InkPaper { paper: vec4<f32> };
+                struct InkParams { blackCut: f32, span: f32, inkGamma: f32, pad: f32 };
+                @group(0) @binding(0) var colorTex: texture_2d<f32>;
+                @group(0) @binding(1) var<uniform> eqPaper: InkPaper;
+                @group(0) @binding(2) var<uniform> eqParams: InkParams;
+                fn normVal(ix: i32, iy: i32, maxX: i32, maxY: i32) -> f32 {
+                  let c = textureLoad(colorTex, vec2<i32>(clamp(ix, 0, maxX), clamp(iy, 0, maxY)), 0).rgb;
+                  let rn = clamp(c.r / eqPaper.paper.r, 0.0, 1.0);
+                  let gn = clamp(c.g / eqPaper.paper.g, 0.0, 1.0);
+                  let bn = clamp(c.b / eqPaper.paper.b, 0.0, 1.0);
+                  return ((rn + gn + bn) / 3.0 + min(rn, min(gn, bn))) * 0.5;
+                }
+                @fragment fn fsMain(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+                  let dims = textureDimensions(colorTex);
+                  let maxX = i32(dims.x) - 1; let maxY = i32(dims.y) - 1;
+                  let cx = i32(pos.x); let cy = i32(pos.y);
+                  let val = normVal(cx, cy, maxX, maxY);
+                  var localMax = val;
+                  localMax = max(localMax, normVal(cx - 2, cy, maxX, maxY));
+                  localMax = max(localMax, normVal(cx + 2, cy, maxX, maxY));
+                  localMax = max(localMax, normVal(cx, cy - 2, maxX, maxY));
+                  localMax = max(localMax, normVal(cx, cy + 2, maxX, maxY));
+                  localMax = max(localMax, normVal(cx - 3, cy, maxX, maxY));
+                  localMax = max(localMax, normVal(cx + 3, cy, maxX, maxY));
+                  localMax = max(localMax, normVal(cx, cy - 3, maxX, maxY));
+                  localMax = max(localMax, normVal(cx, cy + 3, maxX, maxY));
+                  let drop = localMax - val;
+                  let boost = select(0.0, (drop - 0.06) * 1.75, drop > 0.06);
+                  let adjVal = clamp(val - boost, 0.0, 1.0);
+                  let t = clamp((adjVal - eqParams.blackCut) / eqParams.span, 0.0, 1.0);
+                  let outV = select(0.0, pow(t, eqParams.inkGamma), t > 0.0);
+                  return vec4<f32>(outV, outV, outV, 1.0);
+                }`
+            });
+            this.inkEqPipeline = d.createRenderPipeline({
+              layout: 'auto',
+              vertex: { module: inkEqMod, entryPoint: 'vsMain' },
+              fragment: { module: inkEqMod, entryPoint: 'fsMain', targets: [{ format: 'rgba8unorm' }] },
+              primitive: { topology: 'triangle-strip' }
+            });
+          };
+
+          const _origGPUEncode = WebGPUBackend.prototype.encodeBwPasses;
+          WebGPUBackend.prototype.encodeBwPasses = function (enc, st, strength, bwClean) {
+            const isPic = bwClean === -2;
+            const isBw = !isPic && Boolean(bwClean);
+            _origGPUEncode.call(this, enc, st, strength, isBw);
+            this.device.queue.writeBuffer(st.bwUBuf, 12, new Float32Array([isPic ? -2.0 : (isBw ? -1.0 : 0.0)]));
+            if (isBw) {
+              const { blackCut, span, inkGamma } = calcThinInkParams(strength);
+              this.device.queue.writeBuffer(st.inkParamsUBuf, 0, new Float32Array([blackCut, span, inkGamma, 0]));
+            }
+          };
+        }
+
+        // 4. WebGL2 修訂
+        if (typeof WebGL2Backend !== 'undefined') {
+          const _origGLInit = WebGL2Backend.prototype.initCtx;
+          WebGL2Backend.prototype.initCtx = function (gl) {
+            const ctx = _origGLInit.call(this, gl);
+            const vsFbo = `#version 300 es
+              in vec2 aPos; out vec2 vUv;
+              void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+            const link = (fsSrc) => {
+              const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, vsFbo); gl.compileShader(vs);
+              const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, fsSrc); gl.compileShader(fs);
+              const p = gl.createProgram(); gl.attachShader(p, vs); gl.attachShader(p, fs);
+              gl.bindAttribLocation(p, 0, 'aPos'); gl.linkProgram(p);
+              return p;
+            };
+            if (ctx.progFinal) gl.deleteProgram(ctx.progFinal);
+            if (ctx.progInkEq) gl.deleteProgram(ctx.progInkEq);
+
+            ctx.progFinal = link(`#version 300 es
+              precision highp float;
+              uniform sampler2D uSrc; uniform sampler2D uBg; uniform vec4 uBw; uniform vec4 uDims;
+              in vec2 vUv; out vec4 fragColor;
+              float lumaAt(int ix, int iy, int maxX, int maxY) {
+                vec3 c = texelFetch(uSrc, ivec2(clamp(ix, 0, maxX), clamp(iy, 0, maxY)), 0).rgb;
+                return dot(c, vec3(0.299, 0.587, 0.114));
+              }
+              void main() {
+                int maxX = int(uDims.x) - 1; int maxY = int(uDims.y) - 1;
+                int cx = int(gl_FragCoord.x); int cy = int(gl_FragCoord.y);
+                vec3 c11 = texelFetch(uSrc, ivec2(clamp(cx, 0, maxX), clamp(cy, 0, maxY)), 0).rgb;
+                float g00 = lumaAt(cx - 1, cy - 1, maxX, maxY); float g10 = lumaAt(cx, cy - 1, maxX, maxY); float g20 = lumaAt(cx + 1, cy - 1, maxX, maxY);
+                float g01 = lumaAt(cx - 1, cy, maxX, maxY); float g11 = dot(c11, vec3(0.299, 0.587, 0.114)); float g21 = lumaAt(cx + 1, cy, maxX, maxY);
+                float g02 = lumaAt(cx - 1, cy + 1, maxX, maxY); float g12 = lumaAt(cx, cy + 1, maxX, maxY); float g22 = lumaAt(cx + 1, cy + 1, maxX, maxY);
+                float blur = (g00 + g10 + g20 + g01 + g11 + g21 + g02 + g12 + g22) / 9.0;
+                float diff = g11 - blur;
+                float sharpen = (abs(diff) > 0.008) ? (diff * 1.15) : 0.0;
+                float sharpGray = clamp(g11 + sharpen, 0.0, 1.0);
+                float localBg = texture(uBg, vUv).r;
+                float effBg = max(localBg, uBw.w);
+                if (uDims.z < -1.5) {
+                  float picGain = clamp(0.94 / max(uDims.w, 0.62), 1.0, 1.32);
+                  vec3 picRGB = clamp((c11 + vec3(sharpen * 0.40)) * picGain, 0.0, 1.0);
+                  fragColor = vec4(picRGB, 1.0);
+                  return;
+                }
+                if (uDims.z > 0.5) {
+                  float ratio = sharpGray / effBg;
+                  float refPaper = uDims.w;
+                  float shadowFactor = clamp((refPaper - effBg) / max(0.15, refPaper), 0.0, 1.0);
+                  float localBlack = min(0.72, uBw.x + 0.05 * shadowFactor);
+                  float localSpan = max(0.18, uBw.y - localBlack);
+                  float t = clamp((ratio - localBlack) / localSpan, 0.0, 1.0);
+                  float curved = 0.30 * t + 0.70 * (t * t * (3.0 - 2.0 * t));
+                  float outVal = pow(curved, uBw.z);
+                  fragColor = vec4(outVal, outVal, outVal, 1.0);
+                  return;
+                }
+                float minGain = (uDims.z < -0.5) ? 0.45 : 1.0;
+                float shWeight = (uDims.z < -0.5) ? 1.0 : 0.5;
+                float gain = clamp(uDims.w / effBg, minGain, 6.0);
+                vec3 outRGB = clamp((c11 + vec3(sharpen * shWeight)) * gain, 0.0, 1.0);
+                fragColor = vec4(outRGB, 1.0);
+              }`);
+
+            ctx.progInkEq = link(`#version 300 es
+              precision highp float;
+              uniform sampler2D uTex; uniform vec3 uPaper; uniform vec3 uInk;
+              out vec4 fragColor;
+              float normVal(int ix, int iy, int maxX, int maxY) {
+                vec3 c = texelFetch(uTex, ivec2(clamp(ix, 0, maxX), clamp(iy, 0, maxY)), 0).rgb;
+                vec3 cn = clamp(c / uPaper, 0.0, 1.0);
+                return ((cn.r + cn.g + cn.b) / 3.0 + min(cn.r, min(cn.g, cn.b))) * 0.5;
+              }
+              void main() {
+                ivec2 sz = textureSize(uTex, 0);
+                int maxX = sz.x - 1; int maxY = sz.y - 1;
+                int cx = int(gl_FragCoord.x); int cy = int(gl_FragCoord.y);
+                float val = normVal(cx, cy, maxX, maxY);
+                float localMax = val;
+                localMax = max(localMax, normVal(cx - 2, cy, maxX, maxY));
+                localMax = max(localMax, normVal(cx + 2, cy, maxX, maxY));
+                localMax = max(localMax, normVal(cx, cy - 2, maxX, maxY));
+                localMax = max(localMax, normVal(cx, cy + 2, maxX, maxY));
+                localMax = max(localMax, normVal(cx - 3, cy, maxX, maxY));
+                localMax = max(localMax, normVal(cx + 3, cy, maxX, maxY));
+                localMax = max(localMax, normVal(cx, cy - 3, maxX, maxY));
+                localMax = max(localMax, normVal(cx, cy + 3, maxX, maxY));
+                float drop = localMax - val;
+                float boost = (drop > 0.06) ? ((drop - 0.06) * 1.75) : 0.0;
+                float adjVal = clamp(val - boost, 0.0, 1.0);
+                float t = clamp((adjVal - uInk.x) / uInk.y, 0.0, 1.0);
+                float outV = (t > 0.0) ? pow(t, uInk.z) : 0.0;
+                fragColor = vec4(outV, outV, outV, 1.0);
+              }`);
+            return ctx;
+          };
+
+          WebGL2Backend.prototype.runBwPipeline = function (ctx, strength, bwClean) {
+            const gl = ctx.gl;
+            const { w, h, sw, sh } = ctx;
+            const isPic = bwClean === -2;
+            const isBw = !isPic && Boolean(bwClean);
+            gl.bindVertexArray(ctx.vao);
+
+            gl.bindFramebuffer(gl.FRAMEBUFFER, ctx.smallFbo.fbo);
+            gl.viewport(0, 0, sw, sh);
+            gl.useProgram(ctx.progDown);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, ctx.srcFbo.tex);
+            gl.uniform1i(gl.getUniformLocation(ctx.progDown, 'uTex'), 0);
+            gl.uniform4f(gl.getUniformLocation(ctx.progDown, 'uDims'), w, h, sw, sh);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+            gl.useProgram(ctx.progMorph);
+            gl.uniform1i(gl.getUniformLocation(ctx.progMorph, 'uTex'), 0);
+            const uParams = gl.getUniformLocation(ctx.progMorph, 'uParams');
+            const uMode = gl.getUniformLocation(ctx.progMorph, 'uMode');
+            const steps = [
+              [ctx.smallFbo, ctx.morphAFbo, 1, 0, 0], [ctx.morphAFbo, ctx.morphBFbo, 0, 1, 0],
+              [ctx.morphBFbo, ctx.morphAFbo, 1, 0, 1], [ctx.morphAFbo, ctx.morphBFbo, 0, 1, 1],
+              [ctx.morphBFbo, ctx.morphAFbo, 1, 0, 2], [ctx.morphAFbo, ctx.morphBFbo, 0, 1, 2]
+            ];
+            for (const [srcF, dstF, dx, dy, mode] of steps) {
+              gl.bindFramebuffer(gl.FRAMEBUFFER, dstF.fbo);
+              gl.bindTexture(gl.TEXTURE_2D, srcF.tex);
+              gl.uniform4i(uParams, dx, dy, sw - 1, sh - 1);
+              gl.uniform1i(uMode, mode);
+              gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            }
+
+            const buf = new Uint8Array(sw * sh * 4);
+            gl.readPixels(0, 0, sw, sh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+            const hist = new Int32Array(256);
+            for (let i = 0; i < buf.length; i += 4) hist[buf[i]]++;
+            const target = Math.floor(sw * sh * 0.82);
+            let acc = 0, bin = 205;
+            for (let b = 0; b < 256; b++) { acc += hist[b]; if (acc >= target) { bin = b; break; } }
+            const refPaper = bin / 255;
+            const minBg = Math.max(18 / 255, refPaper * 0.10);
+
+            const sNorm = clamp((strength - 15) / 70, 0, 1);
+            const baseBlack = 0.36 + sNorm * 0.28;
+            const baseWhite = 0.91 - sNorm * 0.11;
+            const baseGamma = 1.05 + (strength - 48) * 0.005;
+
+            gl.bindFramebuffer(gl.FRAMEBUFFER, isBw ? ctx.colorFbo.fbo : ctx.outFbo.fbo);
+            gl.viewport(0, 0, w, h);
+            gl.useProgram(ctx.progFinal);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, ctx.srcFbo.tex);
+            gl.uniform1i(gl.getUniformLocation(ctx.progFinal, 'uSrc'), 0);
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, ctx.morphBFbo.tex);
+            gl.uniform1i(gl.getUniformLocation(ctx.progFinal, 'uBg'), 1);
+            gl.uniform4f(gl.getUniformLocation(ctx.progFinal, 'uBw'), baseBlack, baseWhite, baseGamma, minBg);
+            gl.uniform4f(gl.getUniformLocation(ctx.progFinal, 'uDims'), w, h, isPic ? -2.0 : (isBw ? -1.0 : 0.0), refPaper);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+            if (isBw) {
+              gl.bindFramebuffer(gl.FRAMEBUFFER, ctx.sample64Fbo.fbo);
+              gl.viewport(0, 0, 64, 64);
+              gl.useProgram(ctx.progSample64);
+              gl.activeTexture(gl.TEXTURE0);
+              gl.bindTexture(gl.TEXTURE_2D, ctx.colorFbo.tex);
+              gl.uniform1i(gl.getUniformLocation(ctx.progSample64, 'uTex'), 0);
+              gl.uniform2f(gl.getUniformLocation(ctx.progSample64, 'uSrcSize'), w, h);
+              gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+              gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, ctx.buf64);
+
+              const hR = new Int32Array(256), hG = new Int32Array(256), hB = new Int32Array(256);
+              const b64 = ctx.buf64;
+              for (let p = 0; p < b64.length; p += 4) { hR[b64[p]]++; hG[b64[p + 1]]++; hB[b64[p + 2]]++; }
+              const pick82 = (hArr) => {
+                let a = 0;
+                for (let v = 0; v < 256; v++) { a += hArr[v]; if (a >= 3358) return Math.max(110, v) / 255; }
+                return 235 / 255;
+              };
+              const { blackCut, span, inkGamma } = calcThinInkParams(strength);
+
+              gl.bindFramebuffer(gl.FRAMEBUFFER, ctx.outFbo.fbo);
+              gl.viewport(0, 0, w, h);
+              gl.useProgram(ctx.progInkEq);
+              gl.activeTexture(gl.TEXTURE0);
+              gl.bindTexture(gl.TEXTURE_2D, ctx.colorFbo.tex);
+              gl.uniform1i(gl.getUniformLocation(ctx.progInkEq, 'uTex'), 0);
+              gl.uniform3f(gl.getUniformLocation(ctx.progInkEq, 'uPaper'), pick82(hR), pick82(hG), pick82(hB));
+              gl.uniform3f(gl.getUniformLocation(ctx.progInkEq, 'uInk'), blackCut, span, inkGamma);
+              gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            }
+          };
+        }
+
+        // 5. CPU 備援修訂
+        const _origCPU = applyBookScanBW_CPU;
+        applyBookScanBW_CPU = function (imgData, strength = 48, bwClean = true) {
+          if (bwClean !== -1 && bwClean !== -2) return _origCPU(imgData, strength, bwClean);
+          const isPic = bwClean === -2;
+          const w = imgData.width, h = imgData.height, d = imgData.data, n = w * h;
+          const gray = new Uint8Array(n);
+          for (let i = 0, p = 0; i < n; i++, p += 4) gray[i] = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
+
+          const sharpDelta = new Float32Array(n);
+          for (let y = 0; y < h; y++) {
+            const ym = y > 0 ? y - 1 : 0, yp = y + 1 < h ? y + 1 : h - 1;
+            const r0 = ym * w, r1 = y * w, r2 = yp * w;
+            for (let x = 0; x < w; x++) {
+              const xm = x > 0 ? x - 1 : 0, xp = x + 1 < w ? x + 1 : w - 1;
+              const blur = (gray[r0 + xm] + gray[r0 + x] + gray[r0 + xp] +
+                gray[r1 + xm] + gray[r1 + x] + gray[r1 + xp] +
+                gray[r2 + xm] + gray[r2 + x] + gray[r2 + xp]) / 9;
+              const diff = gray[r1 + x] - blur;
+              sharpDelta[r1 + x] = (diff > 2 || diff < -2) ? diff * 1.15 : 0;
+            }
+          }
+
+          const scale = Math.max(1, Math.floor(Math.max(w, h) / 280));
+          const sw = Math.max(16, Math.floor(w / scale)), sh = Math.max(16, Math.floor(h / scale));
+          const small = new Uint8Array(sw * sh);
+          for (let sy = 0; sy < sh; sy++) {
+            const y0 = Math.floor(sy * (h / sh)), y1 = Math.min(h, Math.floor((sy + 1) * (h / sh))), my = (y0 + y1) >> 1;
+            for (let sx = 0; sx < sw; sx++) {
+              const x0 = Math.floor(sx * (w / sw)), x1 = Math.min(w, Math.floor((sx + 1) * (w / sw))), mx = (x0 + x1) >> 1;
+              let qMax = 0;
+              const yb = [[y0, my], [my, y1]], xb = [[x0, mx], [mx, x1]];
+              for (let qy = 0; qy < 2; qy++) if (yb[qy][0] < yb[qy][1]) {
+                for (let qx = 0; qx < 2; qx++) if (xb[qx][0] < xb[qx][1]) {
+                  let sum = 0, cnt = 0;
+                  for (let y = yb[qy][0]; y < yb[qy][1]; y++) {
+                    const row = y * w;
+                    for (let x = xb[qx][0]; x < xb[qx][1]; x++) { sum += gray[row + x]; cnt++; }
+                  }
+                  if (cnt > 0) qMax = Math.max(qMax, sum / cnt);
+                }
+              }
+              small[sy * sw + sx] = qMax > 0 ? Math.round(qMax) : 255;
+            }
+          }
+
+          const closedSmall = new Uint8Array(sw * sh), dilTmp = new Uint8Array(sw * sh);
+          for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+            let m = 0;
+            for (let dy = -3; dy <= 3; dy++) { const yy = clamp(y + dy, 0, sh - 1) * sw; for (let dx = -3; dx <= 3; dx++) m = Math.max(m, small[yy + clamp(x + dx, 0, sw - 1)]); }
+            dilTmp[y * sw + x] = m;
+          }
+          for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+            let m = 255;
+            for (let dy = -3; dy <= 3; dy++) { const yy = clamp(y + dy, 0, sh - 1) * sw; for (let dx = -3; dx <= 3; dx++) m = Math.min(m, dilTmp[yy + clamp(x + dx, 0, sw - 1)]); }
+            closedSmall[y * sw + x] = m;
+          }
+
+          const blurTmp = new Float32Array(sw * sh), bgSmooth = new Float32Array(sw * sh), bilScale = 72 / (255 * 255);
+          for (let y = 0; y < sh; y++) {
+            const row = y * sw;
+            for (let x = 0; x < sw; x++) {
+              const center = closedSmall[row + x]; let vSum = 0, wSum = 0;
+              for (let k = -3; k <= 3; k++) { const v = closedSmall[row + clamp(x + k, 0, sw - 1)]; const diff = v - center; const weight = Math.exp(-diff * diff * bilScale); vSum += v * weight; wSum += weight; }
+              blurTmp[row + x] = vSum / Math.max(wSum, 1e-4);
+            }
+          }
+          for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+            const center = blurTmp[y * sw + x]; let vSum = 0, wSum = 0;
+            for (let k = -3; k <= 3; k++) { const v = blurTmp[clamp(y + k, 0, sh - 1) * sw + x]; const diff = v - center; const weight = Math.exp(-diff * diff * bilScale); vSum += v * weight; wSum += weight; }
+            bgSmooth[y * sw + x] = vSum / Math.max(wSum, 1e-4);
+          }
+
+          const sortedBg = Array.from(bgSmooth).sort((a, b) => a - b);
+          const refPaper = sortedBg[Math.floor(sortedBg.length * 0.82)] || 205;
+          const minBg = Math.max(18, refPaper * 0.10);
+
+          if (isPic) {
+            const picGain = clamp(240 / Math.max(refPaper, 158), 1, 1.32);
+            for (let i = 0, p = 0; i < n; i++, p += 4) {
+              const shAdd = sharpDelta[i] * 0.4;
+              d[p]     = clamp(Math.round((d[p] + shAdd) * picGain), 0, 255);
+              d[p + 1] = clamp(Math.round((d[p + 1] + shAdd) * picGain), 0, 255);
+              d[p + 2] = clamp(Math.round((d[p + 2] + shAdd) * picGain), 0, 255);
+            }
+            return;
+          }
+
+          for (let y = 0; y < h; y++) {
+            const fy = clamp((y + 0.5) * (sh / h) - 0.5, 0, sh - 1.001), y0 = Math.floor(fy), y1 = y0 + 1, ty = fy - y0;
+            for (let x = 0; x < w; x++) {
+              const fx = clamp((x + 0.5) * (sw / w) - 0.5, 0, sw - 1.001), x0 = Math.floor(fx), x1 = x0 + 1, tx = fx - x0;
+              const localBg = (bgSmooth[y0 * sw + x0] + (bgSmooth[y0 * sw + x1] - bgSmooth[y0 * sw + x0]) * tx) * (1 - ty) +
+                              (bgSmooth[y1 * sw + x0] + (bgSmooth[y1 * sw + x1] - bgSmooth[y1 * sw + x0]) * tx) * ty;
+              const gain = clamp(refPaper / Math.max(localBg, minBg), 0.45, 6);
+              const idx = y * w + x, p = idx * 4, shAdd = sharpDelta[idx];
+              d[p]     = clamp(Math.round((d[p] + shAdd) * gain), 0, 255);
+              d[p + 1] = clamp(Math.round((d[p + 1] + shAdd) * gain), 0, 255);
+              d[p + 2] = clamp(Math.round((d[p + 2] + shAdd) * gain), 0, 255);
+            }
+          }
+        };
+
+        equalizeInkUniformity = function (bytes, w, h, strength) {
+          const len = bytes.length;
+          if (len < 16) return;
+          const histR = new Int32Array(256), histG = new Int32Array(256), histB = new Int32Array(256);
+          const sampleStep = Math.max(1, ((w * h) / 4096) | 0) * 4;
+          let sampleCnt = 0;
+          for (let p = 0; p < len; p += sampleStep) { histR[bytes[p]]++; histG[bytes[p + 1]]++; histB[bytes[p + 2]]++; sampleCnt++; }
+          const pickP82 = (hist) => {
+            const target = (sampleCnt * 0.82) | 0; let acc = 0;
+            for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= target) return Math.max(110, v); }
+            return 235;
+          };
+          const paperR = pickP82(histR), paperG = pickP82(histG), paperB = pickP82(histB);
+          const lutR = new Uint8Array(256), lutG = new Uint8Array(256), lutB = new Uint8Array(256);
+          for (let v = 0; v < 256; v++) {
+            lutR[v] = clamp(Math.round((v / paperR) * 255), 0, 255);
+            lutG[v] = clamp(Math.round((v / paperG) * 255), 0, 255);
+            lutB[v] = clamp(Math.round((v / paperB) * 255), 0, 255);
+          }
+
+          const { blackCut, span, inkGamma } = calcThinInkParams(strength);
+          const toneLut = new Uint8Array(256);
+          for (let v = 0; v < 256; v++) {
+            const t = clamp((v / 255 - blackCut) / span, 0, 1);
+            toneLut[v] = t > 0 ? Math.round(255 * Math.pow(t, inkGamma)) : 0;
+          }
+
+          const n = w * h, valBuf = new Uint8Array(n);
+          for (let i = 0, p = 0; i < n; i++, p += 4) {
+            const rn = lutR[bytes[p]], gn = lutG[bytes[p + 1]], bn = lutB[bytes[p + 2]];
+            const minC = rn < gn ? (rn < bn ? rn : bn) : (gn < bn ? gn : bn);
+            const avgC = ((rn + gn + bn) * 341) >> 10;
+            valBuf[i] = (avgC + minC) >> 1;
+          }
+
+          for (let y = 0; y < h; y++) {
+            const ym2 = (y >= 2 ? y - 2 : 0) * w, yp2 = (y + 2 < h ? y + 2 : h - 1) * w;
+            const ym3 = (y >= 3 ? y - 3 : 0) * w, yp3 = (y + 3 < h ? y + 3 : h - 1) * w;
+            const row = y * w;
+            for (let x = 0; x < w; x++) {
+              const idx = row + x, v = valBuf[idx];
+              let localMax = v;
+              const xm2 = x >= 2 ? x - 2 : 0, xp2 = x + 2 < w ? x + 2 : w - 1;
+              const xm3 = x >= 3 ? x - 3 : 0, xp3 = x + 3 < w ? x + 3 : w - 1;
+              if (valBuf[row + xm2] > localMax) localMax = valBuf[row + xm2];
+              if (valBuf[row + xp2] > localMax) localMax = valBuf[row + xp2];
+              if (valBuf[ym2 + x]   > localMax) localMax = valBuf[ym2 + x];
+              if (valBuf[yp2 + x]   > localMax) localMax = valBuf[yp2 + x];
+              if (valBuf[row + xm3] > localMax) localMax = valBuf[row + xm3];
+              if (valBuf[row + xp3] > localMax) localMax = valBuf[row + xp3];
+              if (valBuf[ym3 + x]   > localMax) localMax = valBuf[ym3 + x];
+              if (valBuf[yp3 + x]   > localMax) localMax = valBuf[yp3 + x];
+
+              const drop = (localMax - v) / 255;
+              const adj = drop > 0.06 ? clamp(Math.round(v - (drop - 0.06) * 1.75 * 255), 0, 255) : v;
+              const out = toneLut[adj], p = idx * 4;
+              bytes[p] = bytes[p + 1] = bytes[p + 2] = out;
+            }
+          }
+        };
+
+        runGpuWithSafeFallback = async function (rawBitmap, corners, identity, dstW, dstH, bwClean, bwStrength) {
+          const isPic = bwClean === -2;
+          const isBw = !isPic && Boolean(bwClean);
+          const primary = await initGPUBackend();
+          if (primary) {
+            try {
+              return await primary.processPageBuffer(rawBitmap, corners, identity, dstW, dstH, bwClean, bwStrength);
+            } catch (err) {
+              if (primary === webgpuBackend) {
+                webgpuBackend = null;
+                const glFallback = createWebGL2Backend();
+                if (glFallback) {
+                  try { return await glFallback.processPageBuffer(rawBitmap, corners, identity, dstW, dstH, bwClean, bwStrength); } catch (e2) {}
+                }
+              }
+            }
+          }
+          const cpuBytes = await processPageBufferCPU(rawBitmap, corners, identity, dstW, dstH, isPic ? -2 : (isBw ? -1 : false), bwStrength);
+          if (isBw) equalizeInkUniformity(cpuBytes, dstW, dstH, bwStrength);
+          return cpuBytes;
+        };
+
+        // 6. 背景 Worker（圖片模式跳過背景洗白、自動糾偏與裁邊，避免吃掉色塊）
+        if (encodeWorker && workerHasOffscreen) {
+          const _picWorkerCode = `
+            'use strict';
+            const document = { createElement: () => new OffscreenCanvas(1, 1) };
+            let rawCanvas = null, rawCtx = null, warpCanvas = null, warpCtx = null;
+            let rotCanvas = null, rotCtx = null, finalCanvas = null, finalCtx = null, thumbCanvas = null, thumbCtx = null;
+            let workerQueue = Promise.resolve();
+
+            function clamp(v, min, max) { return v < min ? min : (v > max ? max : v); }
+            ${solveHomography.toString()}
+            ${whitenOuterBackground.toString()}
+            ${autoDeskewText.toString()}
+            ${autoFitContentMargins.toString()}
+
+            async function handleMsg(msg) {
+              if (msg.type === 'encodeRaw') {
+                try {
+                  const bmp = msg.bitmap, w = bmp.width, h = bmp.height;
+                  if (!rawCanvas) { rawCanvas = new OffscreenCanvas(w, h); rawCtx = rawCanvas.getContext('2d'); }
+                  else { rawCanvas.width = w; rawCanvas.height = h; }
+                  rawCtx.setTransform(1, 0, 0, 1, 0, 0);
+                  rawCtx.drawImage(bmp, 0, 0, w, h);
+                  try { bmp.close(); } catch (err) {}
+                  const blob = await rawCanvas.convertToBlob({ type: 'image/jpeg', quality: 0.94 });
+                  self.postMessage({ type: 'encodeRawDone', jobId: msg.jobId, blob });
+                } catch (err) {
+                  self.postMessage({ type: 'encodeRawDone', jobId: msg.jobId, blob: null });
+                }
+                return;
+              }
+
+              if (msg.type === 'processOutput') {
+                try {
+                  const {
+                    jobId, rgbaBuffer, dstW, dstH,
+                    rawBitmap, corners, isIdentity, isNonRectParallelogram,
+                    rotation, pageFormat, framePadding, bwClean, pictureMode, encodeBlob
+                  } = msg;
+
+                  let bytes = new Uint8ClampedArray(rgbaBuffer);
+                  let curW = dstW, curH = dstH;
+
+                  if (!pictureMode) {
+                    const cleanedBg = whitenOuterBackground(bytes, curW, curH, bwClean, rawBitmap, corners, isIdentity);
+                    if (rawBitmap) { try { rawBitmap.close(); } catch (err) {} }
+                    bytes = cleanedBg.bytes; curW = cleanedBg.width; curH = cleanedBg.height;
+
+                    const deskewed = autoDeskewText(bytes, curW, curH, bwClean, isNonRectParallelogram);
+                    bytes = deskewed.bytes; curW = deskewed.width; curH = deskewed.height;
+
+                    const fitted = autoFitContentMargins(bytes, curW, curH, bwClean);
+                    bytes = fitted.bytes; curW = fitted.width; curH = fitted.height;
+                  } else if (rawBitmap) {
+                    try { rawBitmap.close(); } catch (err) {}
+                  }
+
+                  if (!warpCanvas) { warpCanvas = new OffscreenCanvas(curW, curH); warpCtx = warpCanvas.getContext('2d'); }
+                  else { warpCanvas.width = curW; warpCanvas.height = curH; }
+                  warpCtx.setTransform(1, 0, 0, 1, 0, 0);
+                  warpCtx.putImageData(new ImageData(bytes, curW, curH), 0, 0);
+
+                  let srcForPad = warpCanvas, rotW = curW, rotH = curH;
+                  if (rotation !== 0) {
+                    if (rotation === 90 || rotation === 270) { rotW = curH; rotH = curW; }
+                    if (!rotCanvas) { rotCanvas = new OffscreenCanvas(rotW, rotH); rotCtx = rotCanvas.getContext('2d'); }
+                    else { rotCanvas.width = rotW; rotCanvas.height = rotH; }
+                    rotCtx.setTransform(1, 0, 0, 1, 0, 0);
+                    rotCtx.imageSmoothingEnabled = true; rotCtx.imageSmoothingQuality = 'high';
+                    rotCtx.translate(rotW / 2, rotH / 2); rotCtx.rotate((rotation * Math.PI) / 180);
+                    rotCtx.drawImage(warpCanvas, -curW / 2, -curH / 2);
+                    srcForPad = rotCanvas;
+                  }
+
+                  let outCanvas = srcForPad, finalW = rotW, finalH = rotH;
+                  const padFactor = framePadding ? 0.065 : 0, MAX_DIM = 2480;
+                  if (pageFormat !== 'auto' || padFactor > 0) {
+                    let targetRatio = rotW / rotH;
+                    if (pageFormat === 'a4-p') targetRatio = 1 / 1.41421356;
+                    else if (pageFormat === 'a4-l') targetRatio = 1.41421356;
+                    else if (pageFormat === 'square') targetRatio = 1;
+                    const baseLong = clamp(Math.max(rotW, rotH), 1800, MAX_DIM);
+                    if (targetRatio >= 1) { finalW = baseLong; finalH = Math.round(finalW / targetRatio); }
+                    else { finalH = baseLong; finalW = Math.round(finalH * targetRatio); }
+                    if (!finalCanvas) { finalCanvas = new OffscreenCanvas(finalW, finalH); finalCtx = finalCanvas.getContext('2d'); }
+                    else { finalCanvas.width = finalW; finalCanvas.height = finalH; }
+                    finalCtx.setTransform(1, 0, 0, 1, 0, 0);
+                    finalCtx.fillStyle = '#ffffff'; finalCtx.fillRect(0, 0, finalW, finalH);
+                    finalCtx.imageSmoothingEnabled = true; finalCtx.imageSmoothingQuality = 'high';
+                    const availW = finalW * (1 - padFactor * 2), availH = finalH * (1 - padFactor * 2);
+                    const fitScale = Math.min(availW / rotW, availH / rotH);
+                    const drawW = rotW * fitScale, drawH = rotH * fitScale;
+                    finalCtx.drawImage(srcForPad, (finalW - drawW) / 2, (finalH - drawH) / 2, drawW, drawH);
+                    outCanvas = finalCanvas;
+                  }
+
+                  const procBitmap = await createImageBitmap(outCanvas);
+                  const tH = 128, tW = Math.max(48, Math.round(tH * (finalW / finalH)));
+                  if (!thumbCanvas) { thumbCanvas = new OffscreenCanvas(tW, tH); thumbCtx = thumbCanvas.getContext('2d'); }
+                  else { thumbCanvas.width = tW; thumbCanvas.height = tH; }
+                  thumbCtx.setTransform(1, 0, 0, 1, 0, 0);
+                  thumbCtx.imageSmoothingEnabled = true; thumbCtx.imageSmoothingQuality = 'medium';
+                  thumbCtx.drawImage(outCanvas, 0, 0, tW, tH);
+                  const thumbBlob = await thumbCanvas.convertToBlob({ type: 'image/jpeg', quality: 0.84 });
+
+                  let processedBlob = null;
+                  if (encodeBlob) {
+                    processedBlob = await outCanvas.convertToBlob({ type: 'image/jpeg', quality: (bwClean && !pictureMode) ? 0.92 : 0.93 });
+                  }
+                  self.postMessage({ type: 'processOutputDone', jobId, procBitmap, thumbBlob, processedBlob, finalW, finalH }, [procBitmap]);
+                } catch (err) {
+                  if (msg.rawBitmap) { try { msg.rawBitmap.close(); } catch (e) {} }
+                  self.postMessage({ type: 'processOutputDone', jobId: msg.jobId, error: String(err) });
+                }
+              }
+            }
+
+            self.onmessage = (e) => {
+              workerQueue = workerQueue.then(() => handleMsg(e.data)).catch(() => {});
+            };
+          `;
+
+          const _picWorker = new Worker(URL.createObjectURL(new Blob([_picWorkerCode], { type: 'application/javascript' })));
+          _picWorker.onmessage = (e) => {
+            const msg = e.data;
+            const resolver = encodePending.get(msg.jobId);
+            if (resolver) { encodePending.delete(msg.jobId); resolver(msg); }
+          };
+          encodeWorker.postMessage = (msg, transfer) => _picWorker.postMessage(msg, transfer);
+        }
+
+        // 7. 整合版 processPage
+        let _canResizeRawThumb = true;
+        async function runProcessPageWithPicture(page, { encodeBlob = true } = {}) {
+          if (typeof page.pictureMode !== 'boolean') page.pictureMode = pictureEnabled;
+          const seq = (page._procSeq = (page._procSeq || 0) + 1);
+          page._isProcessing = true;
+
+          const runPromise = (async () => {
+            try {
+              const rawBitmap = await getPageRawBitmap(page);
+              if (!rawBitmap || seq !== page._procSeq) return;
+
+              const sw = rawBitmap.width, sh = rawBitmap.height;
+              let dstW, dstH;
+              const MAX_DIM = 2480, MIN_LONG_TARGET = 1800;
+              const identity = isIdentityCorners(page.corners);
+              let isNonRectParallelogram = false;
+
+              if (identity) {
+                const longSide = Math.max(sw, sh);
+                let scale = 1;
+                if (longSide > MAX_DIM) scale = MAX_DIM / longSide;
+                else if (longSide < MIN_LONG_TARGET) scale = Math.min(1.65, MIN_LONG_TARGET / longSide);
+                dstW = Math.max(64, Math.round(sw * scale));
+                dstH = Math.max(64, Math.round(sh * scale));
+              } else {
+                const srcPts = page.corners.map(c => ({ x: c.x * sw, y: c.y * sh }));
+                for (let i = 0; i < 4; i++) {
+                  const prev = srcPts[(i + 3) % 4], cur = srcPts[i], next = srcPts[(i + 1) % 4];
+                  const v1x = prev.x - cur.x, v1y = prev.y - cur.y, v2x = next.x - cur.x, v2y = next.y - cur.y;
+                  const l1 = Math.hypot(v1x, v1y) || 1, l2 = Math.hypot(v2x, v2y) || 1;
+                  const deg = Math.acos(clamp((v1x * v2x + v1y * v2y) / (l1 * l2), -1, 1)) * (180 / Math.PI);
+                  if (Math.abs(deg - 90) > 2.5) { isNonRectParallelogram = true; break; }
+                }
+                const wTop = Math.hypot(srcPts[1].x - srcPts[0].x, srcPts[1].y - srcPts[0].y);
+                const wBot = Math.hypot(srcPts[2].x - srcPts[3].x, srcPts[2].y - srcPts[3].y);
+                const hLeft = Math.hypot(srcPts[3].x - srcPts[0].x, srcPts[3].y - srcPts[0].y);
+                const hRight = Math.hypot(srcPts[2].x - srcPts[1].x, srcPts[2].y - srcPts[1].y);
+                const avgW = (wTop + wBot) * 0.5, avgH = (hLeft + hRight) * 0.5;
+                const vSkew = Math.max(wTop, wBot) / Math.max(1, Math.min(wTop, wBot));
+                const hSkew = Math.max(hLeft, hRight) / Math.max(1, Math.min(hLeft, hRight));
+                dstW = Math.max(120, Math.round(avgW * Math.pow(hSkew, 0.28)));
+                dstH = Math.max(120, Math.round(avgH * Math.pow(vSkew, 0.28)));
+                const longSide = Math.max(dstW, dstH);
+                let scale = 1;
+                if (longSide > MAX_DIM) scale = MAX_DIM / longSide;
+                else if (longSide < MIN_LONG_TARGET) scale = Math.min(1.65, MIN_LONG_TARGET / longSide);
+                dstW = Math.max(64, Math.round(dstW * scale));
+                dstH = Math.max(64, Math.round(dstH * scale));
+              }
+
+              const effectiveBw = page.pictureMode ? -2 : page.bwClean;
+              const rgbaBytes = await runGpuWithSafeFallback(
+                rawBitmap, page.corners, identity, dstW, dstH, effectiveBw, page.bwStrength
+              );
+              if (seq !== page._procSeq) return;
+
+              let result = null;
+              if (encodeWorker && workerHasOffscreen) {
+                let rawThumb = null;
+                if (!page.pictureMode) {
+                  const rw = Math.min(sw, 320);
+                  const rh = Math.max(16, Math.min(sh, Math.round((rw * sh) / sw)));
+                  if (_canResizeRawThumb) {
+                    try { rawThumb = await createImageBitmap(rawBitmap, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'low' }); }
+                    catch (e) { _canResizeRawThumb = false; rawThumb = await createImageBitmap(rawBitmap); }
+                  } else {
+                    rawThumb = await createImageBitmap(rawBitmap);
+                  }
+                }
+                const jobId = ++encodeJobId;
+                const workerPromise = new Promise((resolve) => encodePending.set(jobId, resolve));
+                const transfers = rawThumb ? [rgbaBytes.buffer, rawThumb] : [rgbaBytes.buffer];
+                encodeWorker.postMessage({
+                  type: 'processOutput',
+                  jobId, rgbaBuffer: rgbaBytes.buffer, dstW, dstH,
+                  rawBitmap: rawThumb, corners: page.corners, isIdentity: identity, isNonRectParallelogram,
+                  rotation: page.rotation, pageFormat: page.pageFormat, framePadding: page.framePadding,
+                  bwClean: page.bwClean, pictureMode: Boolean(page.pictureMode), encodeBlob
+                }, transfers);
+
+                const res = await workerPromise;
+                if (res && !res.error && res.procBitmap) {
+                  result = {
+                    procBitmap: res.procBitmap, thumbUrl: URL.createObjectURL(res.thumbBlob),
+                    isObjectUrl: true, processedBlob: res.processedBlob, finalW: res.finalW, finalH: res.finalH
+                  };
+                }
+              } else {
+                let outBytes = rgbaBytes, outW = dstW, outH = dstH;
+                if (!page.pictureMode) {
+                  const cleanedBg = whitenOuterBackground(outBytes, outW, outH, page.bwClean, rawBitmap, page.corners, identity);
+                  const deskewed = autoDeskewText(cleanedBg.bytes, cleanedBg.width, cleanedBg.height, page.bwClean, isNonRectParallelogram);
+                  const fitted = autoFitContentMargins(deskewed.bytes, deskewed.width, deskewed.height, page.bwClean);
+                  outBytes = fitted.bytes; outW = fitted.width; outH = fitted.height;
+                }
+                result = await processPageMainThreadFallback(outBytes, outW, outH, page, encodeBlob);
+              }
+
+              if (!result) return;
+              if (seq !== page._procSeq) {
+                if (result.procBitmap) try { result.procBitmap.close(); } catch (e) {}
+                if (result.isObjectUrl && result.thumbUrl) try { URL.revokeObjectURL(result.thumbUrl); } catch (e) {}
+                return;
+              }
+              page.processedWidth = result.finalW;
+              page.processedHeight = result.finalH;
+              if (page._procBitmap) try { page._procBitmap.close(); } catch (e) {}
+              page._procBitmap = result.procBitmap;
+              setPageThumbUrl(page, result.thumbUrl, result.isObjectUrl);
+
+              if (encodeBlob && result.processedBlob) {
+                page.processedBlob = result.processedBlob;
+                page._procDirty = false;
+                evictOldBitmaps();
+              } else {
+                page._procDirty = true;
+              }
+            } finally {
+              if (seq === page._procSeq) page._isProcessing = false;
+            }
+          })();
+
+          page._procPromise = runPromise;
+          return runPromise;
+        }
+
+        processPage = function (page, opts) {
+          const waitMs = shutterBusyUntil - performance.now();
+          if (currentView === 'camera' && waitMs > 20) {
+            const p = new Promise(r => setTimeout(r, waitMs)).then(() => runProcessPageWithPicture(page, opts));
+            page._procPromise = p;
+            return p;
+          }
+          return runProcessPageWithPicture(page, opts);
+        };
+      })();
+
       
 
     })();
