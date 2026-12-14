@@ -13367,8 +13367,8 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
 
 
 
-            // =====================================================
-      // 一鍵貼上版：新增「圖片」模式按鍵（保留大片色塊）＋ 幼細文字強化
+          // =====================================================
+      // 一鍵貼上版：新增「圖片」模式（黑白圖片／彩色圖片獨立）＋ 幼細文字強化
       // =====================================================
       (() => {
         document.head.insertAdjacentHTML('beforeend', `<style>
@@ -13403,7 +13403,7 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
           playTone(pictureEnabled ? 780 : 540, 0.04, 0.07);
         });
 
-        // 2. 檢視頁「調校」內新增「圖片」鍵
+        // 2. 檢視頁「調校」內新增「圖片」鍵（與「黑白」完全獨立）
         const drawerGroups = editMoreDrawer.querySelectorAll('.drawer-sub-group');
         const rightGroup = drawerGroups[drawerGroups.length - 1];
         const btnEditPic = document.createElement('button');
@@ -13420,10 +13420,10 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
           if (!page) return;
           const isPic = Boolean(page.pictureMode);
           btnEditPic.classList.toggle('active', isPic);
-          const bwActive = Boolean(page.bwClean) && !isPic;
-          btnEditBW.classList.toggle('active', bwActive);
-          editBwStrengthSlider.disabled = !bwActive;
-          editBwSliderRow.style.opacity = bwActive ? '1' : '0.38';
+          btnEditBW.classList.toggle('active', Boolean(page.bwClean));
+          const bwSliderActive = Boolean(page.bwClean) && !isPic;
+          editBwStrengthSlider.disabled = !bwSliderActive;
+          editBwSliderRow.style.opacity = bwSliderActive ? '1' : '0.38';
         };
 
         btnEditPic.addEventListener('click', async () => {
@@ -13435,13 +13435,6 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
           renderFilmstrips();
           renderEditorCanvas();
         });
-
-        btnEditBW.addEventListener('click', () => {
-          const page = getCurrentPage();
-          if (!page || !page.pictureMode) return;
-          page.pictureMode = false;
-          page.bwClean = false;
-        }, true);
 
         btnApplyAll.addEventListener('click', () => {
           const cur = getCurrentPage();
@@ -13471,7 +13464,7 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
           return { blackCut, span, inkGamma };
         };
 
-        // 3. WebGPU 修訂（支援圖片模式 -2.0 + 幼細文字強化）
+        // 3. WebGPU 修訂（-3.0 黑白圖片 / -2.0 彩色圖片 / -1.0 黑白文字 / 0.0 彩色文件）
         if (typeof WebGPUBackend !== 'undefined') {
           const _origGPUInit = WebGPUBackend.prototype.initPipelines;
           WebGPUBackend.prototype.initPipelines = function () {
@@ -13512,7 +13505,15 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
                   let localBg = textureSample(bgTex, samp, uv).r;
                   let effBg = max(localBg, abg.minBg);
                   if (bw.isBw < -1.5) {
-                    let picGain = clamp(0.94 / max(abg.refPaper, 0.62), 1.0, 1.32);
+                    let picGain = clamp(0.94 / max(abg.refPaper, 0.62), 1.0, 1.35);
+                    if (bw.isBw < -2.5) {
+                      let sharpC = clamp(c11 + vec3<f32>(sharpen * 0.45), vec3<f32>(0.0), vec3<f32>(1.0));
+                      let luma = dot(sharpC, vec3<f32>(0.299, 0.587, 0.114));
+                      let minC = min(sharpC.r, min(sharpC.g, sharpC.b));
+                      let mono = (luma * 0.80 + minC * 0.20) * picGain;
+                      let outG = clamp((mono - 0.025) / 0.905, 0.0, 1.0);
+                      return vec4<f32>(outG, outG, outG, 1.0);
+                    }
                     let picRGB = clamp((c11 + vec3<f32>(sharpen * 0.40)) * picGain, vec3<f32>(0.0), vec3<f32>(1.0));
                     return vec4<f32>(picRGB, 1.0);
                   }
@@ -13586,10 +13587,13 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
 
           const _origGPUEncode = WebGPUBackend.prototype.encodeBwPasses;
           WebGPUBackend.prototype.encodeBwPasses = function (enc, st, strength, bwClean) {
-            const isPic = bwClean === -2;
+            const isPicColor = bwClean === -2;
+            const isPicBw = bwClean === -3;
+            const isPic = isPicColor || isPicBw;
             const isBw = !isPic && Boolean(bwClean);
             _origGPUEncode.call(this, enc, st, strength, isBw);
-            this.device.queue.writeBuffer(st.bwUBuf, 12, new Float32Array([isPic ? -2.0 : (isBw ? -1.0 : 0.0)]));
+            const flag = isPicBw ? -3.0 : (isPicColor ? -2.0 : (isBw ? -1.0 : 0.0));
+            this.device.queue.writeBuffer(st.bwUBuf, 12, new Float32Array([flag]));
             if (isBw) {
               const { blackCut, span, inkGamma } = calcThinInkParams(strength);
               this.device.queue.writeBuffer(st.inkParamsUBuf, 0, new Float32Array([blackCut, span, inkGamma, 0]));
@@ -13637,7 +13641,16 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
                 float localBg = texture(uBg, vUv).r;
                 float effBg = max(localBg, uBw.w);
                 if (uDims.z < -1.5) {
-                  float picGain = clamp(0.94 / max(uDims.w, 0.62), 1.0, 1.32);
+                  float picGain = clamp(0.94 / max(uDims.w, 0.62), 1.0, 1.35);
+                  if (uDims.z < -2.5) {
+                    vec3 sharpC = clamp(c11 + vec3(sharpen * 0.45), 0.0, 1.0);
+                    float luma = dot(sharpC, vec3(0.299, 0.587, 0.114));
+                    float minC = min(sharpC.r, min(sharpC.g, sharpC.b));
+                    float mono = (luma * 0.80 + minC * 0.20) * picGain;
+                    float outG = clamp((mono - 0.025) / 0.905, 0.0, 1.0);
+                    fragColor = vec4(outG, outG, outG, 1.0);
+                    return;
+                  }
                   vec3 picRGB = clamp((c11 + vec3(sharpen * 0.40)) * picGain, 0.0, 1.0);
                   fragColor = vec4(picRGB, 1.0);
                   return;
@@ -13697,7 +13710,9 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
           WebGL2Backend.prototype.runBwPipeline = function (ctx, strength, bwClean) {
             const gl = ctx.gl;
             const { w, h, sw, sh } = ctx;
-            const isPic = bwClean === -2;
+            const isPicColor = bwClean === -2;
+            const isPicBw = bwClean === -3;
+            const isPic = isPicColor || isPicBw;
             const isBw = !isPic && Boolean(bwClean);
             gl.bindVertexArray(ctx.vao);
 
@@ -13752,7 +13767,8 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
             gl.bindTexture(gl.TEXTURE_2D, ctx.morphBFbo.tex);
             gl.uniform1i(gl.getUniformLocation(ctx.progFinal, 'uBg'), 1);
             gl.uniform4f(gl.getUniformLocation(ctx.progFinal, 'uBw'), baseBlack, baseWhite, baseGamma, minBg);
-            gl.uniform4f(gl.getUniformLocation(ctx.progFinal, 'uDims'), w, h, isPic ? -2.0 : (isBw ? -1.0 : 0.0), refPaper);
+            const modeFlag = isPicBw ? -3.0 : (isPicColor ? -2.0 : (isBw ? -1.0 : 0.0));
+            gl.uniform4f(gl.getUniformLocation(ctx.progFinal, 'uDims'), w, h, modeFlag, refPaper);
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
             if (isBw) {
@@ -13792,8 +13808,9 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         // 5. CPU 備援修訂
         const _origCPU = applyBookScanBW_CPU;
         applyBookScanBW_CPU = function (imgData, strength = 48, bwClean = true) {
-          if (bwClean !== -1 && bwClean !== -2) return _origCPU(imgData, strength, bwClean);
-          const isPic = bwClean === -2;
+          if (bwClean !== -1 && bwClean !== -2 && bwClean !== -3) return _origCPU(imgData, strength, bwClean);
+          const isPicColor = bwClean === -2;
+          const isPicBw = bwClean === -3;
           const w = imgData.width, h = imgData.height, d = imgData.data, n = w * h;
           const gray = new Uint8Array(n);
           for (let i = 0, p = 0; i < n; i++, p += 4) gray[i] = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
@@ -13866,13 +13883,27 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
           const refPaper = sortedBg[Math.floor(sortedBg.length * 0.82)] || 205;
           const minBg = Math.max(18, refPaper * 0.10);
 
-          if (isPic) {
-            const picGain = clamp(240 / Math.max(refPaper, 158), 1, 1.32);
-            for (let i = 0, p = 0; i < n; i++, p += 4) {
-              const shAdd = sharpDelta[i] * 0.4;
-              d[p]     = clamp(Math.round((d[p] + shAdd) * picGain), 0, 255);
-              d[p + 1] = clamp(Math.round((d[p + 1] + shAdd) * picGain), 0, 255);
-              d[p + 2] = clamp(Math.round((d[p + 2] + shAdd) * picGain), 0, 255);
+          if (isPicBw || isPicColor) {
+            const picGain = clamp(240 / Math.max(refPaper, 158), 1, 1.35);
+            if (isPicBw) {
+              for (let i = 0, p = 0; i < n; i++, p += 4) {
+                const shAdd = sharpDelta[i] * 0.45;
+                const r = clamp(d[p] + shAdd, 0, 255);
+                const g = clamp(d[p + 1] + shAdd, 0, 255);
+                const b = clamp(d[p + 2] + shAdd, 0, 255);
+                const luma = (r * 77 + g * 150 + b * 29) / 256;
+                const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+                const mono = (luma * 0.80 + minC * 0.20) * picGain;
+                const outG = clamp(Math.round(((mono / 255 - 0.025) / 0.905) * 255), 0, 255);
+                d[p] = d[p + 1] = d[p + 2] = outG;
+              }
+            } else {
+              for (let i = 0, p = 0; i < n; i++, p += 4) {
+                const shAdd = sharpDelta[i] * 0.4;
+                d[p]     = clamp(Math.round((d[p] + shAdd) * picGain), 0, 255);
+                d[p + 1] = clamp(Math.round((d[p + 1] + shAdd) * picGain), 0, 255);
+                d[p + 2] = clamp(Math.round((d[p + 2] + shAdd) * picGain), 0, 255);
+              }
             }
             return;
           }
@@ -13954,7 +13985,7 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
         };
 
         runGpuWithSafeFallback = async function (rawBitmap, corners, identity, dstW, dstH, bwClean, bwStrength) {
-          const isPic = bwClean === -2;
+          const isPic = bwClean === -2 || bwClean === -3;
           const isBw = !isPic && Boolean(bwClean);
           const primary = await initGPUBackend();
           if (primary) {
@@ -13970,12 +14001,13 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
               }
             }
           }
-          const cpuBytes = await processPageBufferCPU(rawBitmap, corners, identity, dstW, dstH, isPic ? -2 : (isBw ? -1 : false), bwStrength);
+          const cpuMode = isPic ? bwClean : (isBw ? -1 : false);
+          const cpuBytes = await processPageBufferCPU(rawBitmap, corners, identity, dstW, dstH, cpuMode, bwStrength);
           if (isBw) equalizeInkUniformity(cpuBytes, dstW, dstH, bwStrength);
           return cpuBytes;
         };
 
-        // 6. 背景 Worker（圖片模式跳過背景洗白、自動糾偏與裁邊，避免吃掉色塊）
+        // 6. 背景 Worker（圖片模式跳過背景洗白、自動糾偏與裁邊）
         if (encodeWorker && workerHasOffscreen) {
           const _picWorkerCode = `
             'use strict';
@@ -14082,7 +14114,7 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
 
                   let processedBlob = null;
                   if (encodeBlob) {
-                    processedBlob = await outCanvas.convertToBlob({ type: 'image/jpeg', quality: (bwClean && !pictureMode) ? 0.92 : 0.93 });
+                    processedBlob = await outCanvas.convertToBlob({ type: 'image/jpeg', quality: bwClean ? 0.92 : 0.93 });
                   }
                   self.postMessage({ type: 'processOutputDone', jobId, procBitmap, thumbBlob, processedBlob, finalW, finalH }, [procBitmap]);
                 } catch (err) {
@@ -14157,7 +14189,7 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
                 dstH = Math.max(64, Math.round(dstH * scale));
               }
 
-              const effectiveBw = page.pictureMode ? -2 : page.bwClean;
+              const effectiveBw = page.pictureMode ? (page.bwClean ? -3 : -2) : page.bwClean;
               const rgbaBytes = await runGpuWithSafeFallback(
                 rawBitmap, page.corners, identity, dstW, dstH, effectiveBw, page.bwStrength
               );
@@ -14243,7 +14275,6 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
           return runProcessPageWithPicture(page, opts);
         };
       })();
-
       
 
     })();
