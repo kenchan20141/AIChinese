@@ -30916,7 +30916,11 @@ if (outputMode === 'mp4') {
    - 使用 \`edge-tts\`（推薦 \`zh-HK-WanLungNeural\`，語速微調 \`+5%\`，無法連線再降級備援 TTS）生成音檔並以 \`ffprobe\` 精確對齊時間軸。
    - 階段 3 總結畫面須維持暖宣紙底色配白底／淺紙卡，**嚴禁出現整大片深色實色方塊**；畫面底端配 \`2px\` 莫蘭迪灰綠 \`#8FA398\` 進度線。
    - 封面及頂部透明疊加層右上角只置入純中文「**神　思**」當代藝術落款水印（左側 \`2.5pt\` 莫蘭迪鐵鏽紅 \`#B85A52\` 小方點 ＋ \`0.6pt\` \`#5E7067\` 細豎線 ＋ 右側 \`Noto Serif TC\` \`9pt\` 疏朗「\`神　思\`」，\`opacity: 0.20\`，無英文）。
-   - **嚴禁在對話框傾倒長篇文字**；必須實際合成並輸出唯一檔案 **\`/mnt/data/dse_practical_writing_graded.mp4\`** 並提供下載連結。`;
+ - **防空白疊圖鎖定與 MP4 成品抽幀驗收（極度重要，防止畫面全白只剩字幕）**：
+     * 凡使用 \`WeasyPrint\` 渲染「頂部章節條／底部字幕」透明疊加層時，CSS 必須強制設定 \`@page { size: 960pt 540pt; margin: 0; background: transparent !important; } html, body { background: transparent !important; margin: 0; padding: 0; }\`；用 \`PyMuPDF\` 轉 PNG 時**必須加上 \`alpha=True\`**（\`get_pixmap(dpi=144, alpha=True)\`），並在 Python 中以 \`assert\` 驗證左上角像素 \`alpha == 0\`（嚴禁輸出不透明白底蓋住底層畫面）。
+     * 封面、圖表卡與對比幕透過 \`WeasyPrint\` 渲染成底圖時，必須鎖定 \`@page { size: 960pt 540pt; margin: 0; }\` 確保內容位於第 1 頁不溢出；亦可直接於 Python 用 \`PIL.Image.alpha_composite\` 將底圖、章節條與字幕合成單張畫格後再送入 \`ffmpeg\` 編碼。
+     * **成品強制自檢**：輸出 \`/mnt/data/dse_practical_writing_graded.mp4\` 後，必須用 \`ffmpeg\` 從該 MP4 的 \`10%\`、\`35%\`、\`65%\`、\`90%\` 時間點各抽取 1 幀 PNG，先以 Python 檢查字幕區上方畫面（\`y < 880\`）像素標準差不為 0（確認非純白／全空畫面），並**親自檢視截圖確認原卷、圖表與字幕同時清晰顯影**；若發現畫面空白，必須修正重編後方可結束。
+   - **嚴禁在對話框傾倒長篇文字**；必須實際合成並輸出唯一檔案 **`/mnt/data/dse_practical_writing_graded.mp4`**，無須額外輸出任何下載連結或說明文字。`;
     }
 
 	
@@ -35941,13 +35945,14 @@ function submitToArgumentFullGrading() {
      * 頂部章節條設 \`white-space: nowrap; flex-shrink: 0;\` 強制單行橫排；所有分數／狀態膠囊皆設 \`white-space: nowrap; flex-shrink: 0;\` 並使用半形斜線 \`/\`。
    - **實作方法（\`WeasyPrint\` 渲染）**：
      * **開場封面與 3 張重點定調卡（1920×1080）**：以 \`960pt × 540pt\`（\`background: #FAF8F4;\`）HTML 透過 \`WeasyPrint\` 轉 PDF 再以 144 DPI 匯出高清 PNG。
-     * **頂部章節條與底部字幕條（透明疊加層）**：寫入透明背景 HTML（\`<html lang="zh-HK">\`），一次由 \`WeasyPrint\` 轉 PDF 再匯出 RGBA PNG 疊加至畫布上，確保字幕與畫面字體、繁體字形 100% 一致。
+   * **頂部章節條與底部字幕條（透明疊加層，嚴禁白底遮蔽）**：透明疊加層 CSS 必須強制設定 \`@page { size: 960pt 540pt; margin: 0; background: transparent !important; } html, body { background: transparent !important; margin: 0; padding: 0; }\`；用 \`PyMuPDF\` 轉 PNG 時**必須明確傳入 \`alpha=True\`**（\`get_pixmap(dpi=144, alpha=True)\`），並在 Python 中驗證 \`alpha[0, 0] == 0\`，確保絕不會因輸出不透明白底而蓋死底下的原稿與圖表（若用 \`WeasyPrint\` 渲染單頁封面／定調卡／對比幕亦須鎖死 \`@page { size: 960pt 540pt; margin: 0; }\` 防止內容掉出第 1 頁）。
 
 5. **音畫同步、與閱讀 MP4 完全一致的字幕規格及純中文「神　思」水印（1920×1080 Full HD，16:9）**：
   - **音訊合成**：使用香港粵語神經網絡語音（推薦 \`${ttsVoiceHint}\`，語速微調 \`+5%\`；若無法連線再降級使用備援 TTS），為上述 6 個段落生成音檔並以 \`ffprobe\` 精確量度秒數，確保音畫 100% 同步；若合併音檔總時長超過 240 秒，須自動精簡冗句或微調語速，確保最終影片嚴格不超過 4 分鐘（240 秒）。
   - **字幕規格（清亮易讀、強制單行）**：保留完整中文標點（禁任何括號），每條控制在 **\`20 至 28 個中文字（含標點）\`**；於 \`960pt\` 寬透明頁以 \`144 DPI\` 渲染，CSS 設定 **\`font-size: 14pt;\`**、\`line-height: 1.48;\`、**\`white-space: nowrap;\`**、\`color: #3D4B44;\`、\`padding: 7pt 22pt; border-radius: 999px;\`，採明亮象牙白半透明襯底 \`rgba(255, 253, 249, 0.96)\` 配 \`0.6pt solid #DDD7CC\` 細框及微陰影 \`0 3pt 10pt rgba(75, 92, 84, 0.10)\`，**永遠單行不折行**。
    - **純中文「神　思」落款水印**：開場封面、重點定調卡及頂部章節透明疊加層的**右上角安全留白處**，透過 \`WeasyPrint\` 置入與神思 PDF 同款的純中文藝術落款水印（左側 \`2.5pt\` 莫蘭迪鐵鏽紅 \`#B85A52\` 小方點 ＋ \`0.6pt\` \`#5E7067\` 細豎線 ＋ 右側 \`Noto Serif TC\` \`9pt\` 疏朗「\`神　思\`」，\`opacity: 0.20\`，**不加任何英文**）。
-   - 畫面最底配一條 \`2px\` 莫蘭迪灰綠 \`#8FA398\` 進度線；**嚴禁在對話框傾倒長篇批改文字**；必須以 Python 結合 \`ffmpeg\`（或 \`moviepy\`）實際渲染合成唯一檔案 **\`/mnt/data/argument_full_graded_report.mp4\`** 並提供下載連結。`;
+ - **MP4 成品抽幀視覺驗收（必做）**：合成 **\`/mnt/data/argument_full_graded_report.mp4\`** 後，必須用 \`ffmpeg\` 從該 MP4 於 \`10%\`、\`35%\`、\`65%\`、\`90%\` 時間點各抽取 1 幀 PNG，先以 Python 確認字幕區上方畫面（\`y < 880\`）並非純白或全單色空白，再**親自視覺檢視截圖確認原稿批改、雷達圖、潤飾對比與字幕皆完整清晰顯影**；若有空白幀立即修正重編。
+   - 畫面最底配一條 \`2px\` 莫蘭迪灰綠 \`#8FA398\` 進度線；**嚴禁在對話框傾倒長篇批改文字**；只需實際渲染並輸出唯一檔案 **\`/mnt/data/argument_full_graded_report.mp4\`**，無須額外加上下載連結。`;
     } else {
         finalPrompt += `\n【終極執行確認】嚴禁在對話框傾倒長篇批改文字代替檔案；必須在後台執行 Python 程式碼（PyMuPDF + WeasyPrint）產出唯一合併完成的單一 PDF 檔案 \`/mnt/data/argument_full_graded_report.pdf\` 並提供下載連結。`;
     }
@@ -37226,7 +37231,10 @@ document.addEventListener('DOMContentLoaded', function () {
    - **統一字體與莫蘭迪配色**：全片文字一律使用 **`"Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif`**（與實用文 MP4 影片及 PDF 報告完全一致，絕不混用黑體）；底色 `#FAF8F4`，深灰綠 `#4B5C54` / `#5E7067`，灰綠 `#8FA398`，霧霾藍 `#94A7B5`，豆沙鐵鏽紅 `#B85A52`，奶茶棕 `#8D6E63`，淺卡其邊框 `#E0DDD7`。
    - **去碎片化與純中文禁令**：畫面、圖表、講稿與字幕**嚴禁出現任何英文單字（除題目選項 `A B C D` 外）、嚴禁出現任何括號、嚴禁使用 Emoji、嚴禁提及具體老師名字**；減少多餘小標籤與碎塊，確保畫面疏朗專注。
    - **字幕與音畫同步**：以 `ffprobe` 對齊時間軸；字幕保留完整中文標點（逗號、頓號、句號、問號），每條控制在 **`22 至 32 個中文字（含標點）`** 左右，CSS 強制 **`white-space: nowrap;`** 鎖死單行顯示不折行。
-   - 封面及頂部透明疊加層右上角置入純中文 **`神　思`** 落款水印，畫面底端配 `2px` 莫蘭迪灰綠進度線；最終合成並輸出唯一檔案 **`/mnt/data/reading_full_graded_report.mp4`** 並提供下載連結。
+  - **防空白疊圖鎖定與 MP4 成品抽幀驗收（極度重要，防止畫面全白只剩字幕）**：
+     * 透明疊加層（頂部章節條／底部字幕）之 CSS 必須強制加上 `@page { size: 960pt 540pt; margin: 0; background: transparent !important; } html, body { background: transparent !important; margin: 0; padding: 0; }`；用 `PyMuPDF` 匯出 RGBA PNG 時**必須加上 `alpha=True`**（`get_pixmap(dpi=144, alpha=True)`），並以 `assert` 檢查角落像素 `alpha == 0`（嚴禁產生不透明白底蓋死底下的試卷與圖表）。所有 `WeasyPrint` 底圖卡亦須鎖死 `@page { size: 960pt 540pt; margin: 0; }` 確保不溢出至第 2 頁。
+     * 合成 **`/mnt/data/reading_full_graded_report.mp4`** 後，必須用 `ffmpeg` 從該 MP4 於 `10%`、`35%`、`65%`、`90%` 時間點各抽取 1 幀 PNG，先以 Python 確認字幕區上方畫面（`y < 880`）非純白／全單色空白，再**親自檢視截圖確認答卷、閱讀材料高光截圖、對比卡及字幕同時清晰顯影**；若有任何空白幀必須修正重編。
+   - 封面及頂部透明疊加層右上角置入純中文 **`神　思`** 落款水印，畫面底端配 `2px` 莫蘭迪灰綠進度線；最終合成並輸出唯一檔案 **`/mnt/data/reading_full_graded_report.mp4`**，無須額外加上下載連結。
 </script>
 	
 	
