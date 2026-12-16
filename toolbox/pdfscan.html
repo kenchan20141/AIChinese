@@ -14275,6 +14275,581 @@ async function captureCurrentFrame({ skipVibrate = false } = {}) {
           return runProcessPageWithPicture(page, opts);
         };
       })();
+
+
+
+            // =====================================================
+      // 一鍵貼上版：馬賽克塗抹遮罩（支援細/中/粗、復原、清除、旋轉與PDF匯出）
+      // =====================================================
+      (() => {
+        document.head.insertAdjacentHTML('beforeend', `<style>
+          @media (max-width: 480px) {
+            .primary-tools-left { gap: 3px; flex: 1; min-width: 0; }
+            .primary-tools-left .mech-key {
+              flex: 1;
+              min-width: 34px;
+              max-width: 48px;
+              padding: 0 2px;
+            }
+            .primary-tools-left .key-label {
+              font-size: 9.5px;
+              letter-spacing: 0.03em;
+            }
+            .export-lever-btn {
+              min-width: 62px;
+              padding: 0 8px;
+              gap: 4px;
+            }
+          }
+
+          .mosaic-float-bar {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%) translateY(-8px);
+            z-index: 22;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            padding: 6px 8px;
+            border-radius: var(--radius-sm);
+            background: rgba(29, 29, 26, 0.94);
+            border: 1px solid #0b0b09;
+            box-shadow:
+              inset 0 1px 0 var(--bevel-strong),
+              0 10px 26px rgba(0, 0, 0, 0.72);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.15s var(--ease-mech), transform 0.15s var(--ease-mech);
+            max-width: calc(100% - 20px);
+          }
+          .mosaic-float-bar.open {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+            pointer-events: auto;
+          }
+          .mosaic-mini-btn {
+            min-width: 34px;
+            height: 32px;
+            padding: 0 8px;
+            border-radius: var(--radius-xs);
+            color: var(--ivory-muted);
+          }
+          .mosaic-mini-btn .key-label {
+            font-size: 10.5px;
+            letter-spacing: 0.08em;
+          }
+          .mosaic-mini-btn.active {
+            background: linear-gradient(180deg, #352d1d 0%, #262015 100%);
+            border-color: var(--brass);
+            color: var(--ivory);
+          }
+          .mosaic-sep {
+            width: 1px;
+            height: 20px;
+            background: #383732;
+            margin: 0 2px;
+            flex-shrink: 0;
+          }
+        </style>`);
+
+        // 1. 插入「馬賽克」按鍵到編輯主工具列
+        const btnToggleMosaic = document.createElement('button');
+        btnToggleMosaic.id = 'btnToggleMosaic';
+        btnToggleMosaic.className = 'mech-key has-lamp green-lamp';
+        btnToggleMosaic.setAttribute('aria-label', 'Mosaic Brush');
+        btnToggleMosaic.innerHTML = `
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="1.5" />
+            <rect x="4" y="4" width="5.3" height="5.3" fill="currentColor" stroke="none" />
+            <rect x="14.7" y="4" width="5.3" height="5.3" fill="currentColor" stroke="none" />
+            <rect x="9.3" y="9.3" width="5.4" height="5.4" fill="currentColor" stroke="none" />
+            <rect x="4" y="14.7" width="5.3" height="5.3" fill="currentColor" stroke="none" />
+            <rect x="14.7" y="14.7" width="5.3" height="5.3" fill="currentColor" stroke="none" />
+          </svg>
+          <span class="key-label">馬賽克</span>
+        `;
+        btnDeletePage.parentElement.insertBefore(btnToggleMosaic, btnDeletePage);
+
+        // 2. 插入畫布上方浮動調整列（筆刷大小 / 復原 / 清除 / 完成）
+        const mosaicBar = document.createElement('div');
+        mosaicBar.id = 'mosaicFloatBar';
+        mosaicBar.className = 'mosaic-float-bar';
+        mosaicBar.innerHTML = `
+          <button type="button" class="mosaic-mini-btn" data-msize="0.018"><span class="key-label">細</span></button>
+          <button type="button" class="mosaic-mini-btn active" data-msize="0.032"><span class="key-label">中</span></button>
+          <button type="button" class="mosaic-mini-btn" data-msize="0.052"><span class="key-label">粗</span></button>
+          <span class="mosaic-sep"></span>
+          <button type="button" id="btnMosaicUndo" class="mosaic-mini-btn"><span class="key-label">復原</span></button>
+          <button type="button" id="btnMosaicClear" class="mosaic-mini-btn"><span class="key-label">清除</span></button>
+          <span class="mosaic-sep"></span>
+          <button type="button" id="btnMosaicDone" class="mosaic-mini-btn brass-solid"><span class="key-label" style="color:#15120b;">完成</span></button>
+        `;
+        editorStage.appendChild(mosaicBar);
+
+        mosaicBar.addEventListener('pointerdown', (e) => e.stopPropagation());
+        mosaicBar.addEventListener('click', (e) => e.stopPropagation());
+
+        const sizeBtns = Array.from(mosaicBar.querySelectorAll('[data-msize]'));
+        const btnMosaicUndo = mosaicBar.querySelector('#btnMosaicUndo');
+        const btnMosaicClear = mosaicBar.querySelector('#btnMosaicClear');
+        const btnMosaicDone = mosaicBar.querySelector('#btnMosaicDone');
+
+        let mosaicBrushRadius = 0.032;
+        let mosaicDrawing = null;
+        let mosaicRenderScheduled = false;
+        let mosaicCursor = null;
+
+        // 複用離屏畫布避免手機記憶體膨脹
+        const pixCanvas = document.createElement('canvas');
+        const pixCtx = pixCanvas.getContext('2d');
+        const maskCanvas = document.createElement('canvas');
+        const maskCtx = maskCanvas.getContext('2d');
+        const bakeCanvas = document.createElement('canvas');
+        const bakeCtx = bakeCanvas.getContext('2d');
+
+        let cachedPixSource = null;
+        let cachedPixW = 0;
+        let cachedPixH = 0;
+
+        function ensurePixelatedCache(baseBmp) {
+          const w = baseBmp.width;
+          const h = baseBmp.height;
+          const cell = Math.max(12, Math.round(Math.max(w, h) / 62));
+          const pw = Math.max(8, Math.round(w / cell));
+          const ph = Math.max(8, Math.round(h / cell));
+          if (cachedPixSource === baseBmp && cachedPixW === pw && cachedPixH === ph) {
+            return pixCanvas;
+          }
+          pixCanvas.width = pw;
+          pixCanvas.height = ph;
+          pixCtx.imageSmoothingEnabled = true;
+          pixCtx.imageSmoothingQuality = 'medium';
+          pixCtx.drawImage(baseBmp, 0, 0, pw, ph);
+          cachedPixSource = baseBmp;
+          cachedPixW = pw;
+          cachedPixH = ph;
+          return pixCanvas;
+        }
+
+        function drawMosaicOverlayOnto(targetCtx, baseBmp, strokes, dx, dy, dw, dh) {
+          if (!strokes || strokes.length === 0 || dw < 4 || dh < 4) return;
+          const pCanvas = ensurePixelatedCache(baseBmp);
+
+          // 遮罩維持適中解析度即可兼顧銳利馬賽克邊緣與低記憶體耗用
+          const maxMaskSide = 1280;
+          const mScale = Math.min(1, maxMaskSide / Math.max(dw, dh));
+          const mw = Math.max(16, Math.round(dw * mScale));
+          const mh = Math.max(16, Math.round(dh * mScale));
+          if (maskCanvas.width !== mw || maskCanvas.height !== mh) {
+            maskCanvas.width = mw;
+            maskCanvas.height = mh;
+          } else {
+            maskCtx.globalCompositeOperation = 'source-over';
+            maskCtx.clearRect(0, 0, mw, mh);
+          }
+
+          const refSide = Math.min(mw, mh);
+          maskCtx.globalCompositeOperation = 'source-over';
+          maskCtx.fillStyle = '#000';
+          maskCtx.strokeStyle = '#000';
+          maskCtx.lineCap = 'round';
+          maskCtx.lineJoin = 'round';
+
+          for (let s = 0; s < strokes.length; s++) {
+            const st = strokes[s];
+            const pts = st.points;
+            if (!pts || pts.length === 0) continue;
+            const r = Math.max(2, st.radius * refSide);
+            if (pts.length === 1) {
+              maskCtx.beginPath();
+              maskCtx.arc(pts[0].x * mw, pts[0].y * mh, r, 0, Math.PI * 2);
+              maskCtx.fill();
+            } else {
+              maskCtx.lineWidth = r * 2;
+              maskCtx.beginPath();
+              maskCtx.moveTo(pts[0].x * mw, pts[0].y * mh);
+              for (let k = 1; k < pts.length; k++) {
+                maskCtx.lineTo(pts[k].x * mw, pts[k].y * mh);
+              }
+              maskCtx.stroke();
+            }
+          }
+
+          maskCtx.globalCompositeOperation = 'source-in';
+          maskCtx.imageSmoothingEnabled = false;
+          maskCtx.drawImage(pCanvas, 0, 0, mw, mh);
+          maskCtx.globalCompositeOperation = 'source-over';
+
+          targetCtx.save();
+          targetCtx.imageSmoothingEnabled = false;
+          targetCtx.drawImage(maskCanvas, dx, dy, dw, dh);
+          targetCtx.restore();
+        }
+
+        async function ensureMosaicBaseBitmap(page) {
+          if (page._baseProcBitmap) return page._baseProcBitmap;
+          if (page._procPromise) await page._procPromise;
+          if (page._baseProcBitmap) return page._baseProcBitmap;
+
+          if (page.mosaicStrokes && page.mosaicStrokes.length > 0) {
+            await processPage(page, { encodeBlob: true });
+            if (page._baseProcBitmap) return page._baseProcBitmap;
+          }
+
+          const proc = await getPageProcBitmap(page);
+          if (proc) {
+            page._baseProcBitmap = await createImageBitmap(proc);
+            return page._baseProcBitmap;
+          }
+          return await getPageRawBitmap(page);
+        }
+
+        async function applyMosaicToPage(page, { encodeBlob = true } = {}) {
+          const mSeq = (page._mosaicSeq = (page._mosaicSeq || 0) + 1);
+          const pSeq = page._procSeq || 0;
+
+          if (!page.mosaicStrokes || page.mosaicStrokes.length === 0) {
+            if (page._baseProcBitmap) {
+              const restoredBmp = await createImageBitmap(page._baseProcBitmap);
+              if (mSeq !== page._mosaicSeq || pSeq !== (page._procSeq || 0)) {
+                try { restoredBmp.close(); } catch (e) {}
+                return;
+              }
+              if (page._procBitmap) { try { page._procBitmap.close(); } catch (e) {} }
+              page._procBitmap = restoredBmp;
+
+              bakeCanvas.width = restoredBmp.width;
+              bakeCanvas.height = restoredBmp.height;
+              bakeCtx.drawImage(restoredBmp, 0, 0);
+
+              const tH = 128;
+              const tW = Math.max(48, Math.round(tH * (restoredBmp.width / restoredBmp.height)));
+              thumbCanvas.width = tW;
+              thumbCanvas.height = tH;
+              thumbCtx.drawImage(bakeCanvas, 0, 0, tW, tH);
+              setPageThumbUrl(page, thumbCanvas.toDataURL('image/jpeg', 0.84), false);
+
+              if (encodeBlob) {
+                const blob = await canvasToBlob(bakeCanvas, 'image/jpeg', page.bwClean ? 0.92 : 0.93);
+                if (mSeq === page._mosaicSeq && pSeq === (page._procSeq || 0)) {
+                  page.processedBlob = blob;
+                  page._procDirty = false;
+                }
+              }
+              try { page._baseProcBitmap.close(); } catch (e) {}
+              page._baseProcBitmap = null;
+            }
+            return;
+          }
+
+          const baseBmp = await ensureMosaicBaseBitmap(page);
+          if (!baseBmp || mSeq !== page._mosaicSeq || pSeq !== (page._procSeq || 0)) return;
+
+          const w = baseBmp.width;
+          const h = baseBmp.height;
+          bakeCanvas.width = w;
+          bakeCanvas.height = h;
+          bakeCtx.setTransform(1, 0, 0, 1, 0, 0);
+          bakeCtx.drawImage(baseBmp, 0, 0, w, h);
+          drawMosaicOverlayOnto(bakeCtx, baseBmp, page.mosaicStrokes, 0, 0, w, h);
+
+          const bakedBmp = await createImageBitmap(bakeCanvas);
+          if (mSeq !== page._mosaicSeq || pSeq !== (page._procSeq || 0)) {
+            try { bakedBmp.close(); } catch (e) {}
+            return;
+          }
+          if (page._procBitmap) { try { page._procBitmap.close(); } catch (e) {} }
+          page._procBitmap = bakedBmp;
+
+          const tH = 128;
+          const tW = Math.max(48, Math.round(tH * (w / h)));
+          thumbCanvas.width = tW;
+          thumbCanvas.height = tH;
+          thumbCtx.imageSmoothingEnabled = true;
+          thumbCtx.imageSmoothingQuality = 'medium';
+          thumbCtx.drawImage(bakeCanvas, 0, 0, tW, tH);
+          setPageThumbUrl(page, thumbCanvas.toDataURL('image/jpeg', 0.84), false);
+
+          if (encodeBlob) {
+            const blob = await canvasToBlob(bakeCanvas, 'image/jpeg', page.bwClean ? 0.92 : 0.93);
+            if (mSeq === page._mosaicSeq && pSeq === (page._procSeq || 0)) {
+              page.processedBlob = blob;
+              page._procDirty = false;
+            }
+          } else {
+            page._procDirty = true;
+          }
+        }
+
+        // 3. 整合 processPage：任何調校/旋轉/黑白重算後自動保留並重貼馬賽克
+        const _origProcessPageMosaic = processPage;
+        processPage = function (page, opts = {}) {
+          const hasMosaic = Boolean(page.mosaicStrokes && page.mosaicStrokes.length > 0);
+          const needBlob = opts.encodeBlob !== false;
+          const p = _origProcessPageMosaic(page, hasMosaic ? { ...opts, encodeBlob: false } : opts).then(async () => {
+            if (page._baseProcBitmap) {
+              try { page._baseProcBitmap.close(); } catch (e) {}
+              page._baseProcBitmap = null;
+            }
+            if (page.mosaicStrokes && page.mosaicStrokes.length > 0) {
+              const proc = await getPageProcBitmap(page);
+              if (proc) {
+                page._baseProcBitmap = await createImageBitmap(proc);
+                await applyMosaicToPage(page, { encodeBlob: needBlob });
+              }
+            }
+          });
+          page._procPromise = p;
+          return p;
+        };
+
+        const _origClosePageMosaic = closePageResources;
+        closePageResources = function (page) {
+          if (page && page._baseProcBitmap) {
+            try { page._baseProcBitmap.close(); } catch (e) {}
+            page._baseProcBitmap = null;
+          }
+          _origClosePageMosaic(page);
+        };
+
+        // 旋轉 90° 時同步旋轉已畫好的馬賽克座標
+        btnRotate.addEventListener('click', () => {
+          const page = getCurrentPage();
+          if (!page || !page.mosaicStrokes || page.mosaicStrokes.length === 0) return;
+          page.mosaicStrokes.forEach((st) => {
+            st.points = st.points.map((pt) => ({ x: 1 - pt.y, y: pt.x }));
+          });
+        }, true);
+
+        // 4. 畫布渲染（馬賽克編輯模式下即時 60fps 預覽）
+        function scheduleMosaicRender() {
+          if (mosaicRenderScheduled) return;
+          mosaicRenderScheduled = true;
+          requestAnimationFrame(() => {
+            mosaicRenderScheduled = false;
+            renderEditorCanvas();
+          });
+        }
+
+        async function renderMosaicEditorCanvas() {
+          const page = getCurrentPage();
+          if (!page) return;
+
+          const rect = editorStage.getBoundingClientRect();
+          if (rect.width < 10 || rect.height < 10) return;
+
+          const dpr = Math.min(2, window.devicePixelRatio || 1);
+          const targetW = Math.floor(rect.width * dpr);
+          const targetH = Math.floor(rect.height * dpr);
+          if (editorCanvas.width !== targetW || editorCanvas.height !== targetH) {
+            editorCanvas.width = targetW;
+            editorCanvas.height = targetH;
+          }
+
+          const cw = editorCanvas.width;
+          const ch = editorCanvas.height;
+          editorCtx.clearRect(0, 0, cw, ch);
+
+          const baseBmp = await ensureMosaicBaseBitmap(page);
+          if (!baseBmp) return;
+
+          const pad = 16 * dpr;
+          const scale = Math.min((cw - pad * 2) / baseBmp.width, (ch - pad * 2) / baseBmp.height);
+          const dw = baseBmp.width * scale;
+          const dh = baseBmp.height * scale;
+          const dx = (cw - dw) * 0.5;
+          const dy = (ch - dh) * 0.5;
+
+          editorImgTransform = { x: dx, y: dy, w: dw, h: dh, scale, dpr };
+
+          editorCtx.save();
+          editorCtx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+          editorCtx.shadowBlur = 18 * dpr;
+          editorCtx.shadowOffsetY = 6 * dpr;
+          editorCtx.imageSmoothingEnabled = true;
+          editorCtx.imageSmoothingQuality = 'high';
+          editorCtx.drawImage(baseBmp, dx, dy, dw, dh);
+          editorCtx.restore();
+
+          const strokes = page.mosaicStrokes || [];
+          if (strokes.length > 0) {
+            drawMosaicOverlayOnto(editorCtx, baseBmp, strokes, dx, dy, dw, dh);
+          }
+
+          editorCtx.strokeStyle = 'rgba(200, 152, 68, 0.72)';
+          editorCtx.lineWidth = 1.5 * dpr;
+          editorCtx.strokeRect(dx, dy, dw, dh);
+
+          if (mosaicCursor) {
+            const cr = mosaicBrushRadius * Math.min(dw, dh);
+            editorCtx.save();
+            editorCtx.beginPath();
+            editorCtx.arc(dx + mosaicCursor.x * dw, dy + mosaicCursor.y * dh, cr, 0, Math.PI * 2);
+            editorCtx.strokeStyle = 'rgba(200, 152, 68, 0.92)';
+            editorCtx.lineWidth = 1.8 * dpr;
+            editorCtx.stroke();
+            editorCtx.restore();
+          }
+        }
+
+        const _origRenderEditorMosaic = renderEditorCanvas;
+        renderEditorCanvas = async function () {
+          if (editorMode === 'mosaic') {
+            return await renderMosaicEditorCanvas();
+          }
+          return await _origRenderEditorMosaic();
+        };
+
+        // 5. 同步 UI 狀態
+        function syncMosaicUI() {
+          const page = getCurrentPage();
+          const isMosaic = currentView === 'editor' && editorMode === 'mosaic';
+          btnToggleMosaic.classList.toggle('active', isMosaic);
+          mosaicBar.classList.toggle('open', isMosaic);
+          const hasStrokes = Boolean(page && page.mosaicStrokes && page.mosaicStrokes.length > 0);
+          btnMosaicUndo.disabled = !hasStrokes;
+          btnMosaicClear.disabled = !hasStrokes;
+        }
+
+        const _origSyncMosaic = syncEditorControls;
+        syncEditorControls = function () {
+          _origSyncMosaic();
+          syncMosaicUI();
+        };
+
+        btnToggleMosaic.addEventListener('click', () => {
+          editorMode = editorMode === 'mosaic' ? 'preview' : 'mosaic';
+          resetPreviewZoom();
+          syncEditorControls();
+          renderEditorCanvas();
+          playTone(editorMode === 'mosaic' ? 760 : 540, 0.04, 0.07);
+        });
+
+        btnMosaicDone.addEventListener('click', () => {
+          editorMode = 'preview';
+          mosaicCursor = null;
+          syncEditorControls();
+          renderEditorCanvas();
+          playTone(540, 0.04, 0.07);
+        });
+
+        sizeBtns.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            mosaicBrushRadius = Number(btn.dataset.msize);
+            sizeBtns.forEach((b) => b.classList.toggle('active', b === btn));
+            playTone(660, 0.03, 0.05);
+          });
+        });
+
+        btnMosaicUndo.addEventListener('click', async () => {
+          const page = getCurrentPage();
+          if (!page || !page.mosaicStrokes || page.mosaicStrokes.length === 0) return;
+          page.mosaicStrokes.pop();
+          page._procDirty = true;
+          syncMosaicUI();
+          scheduleMosaicRender();
+          playTone(480, 0.04, 0.06);
+          const bakeP = applyMosaicToPage(page, { encodeBlob: true }).then(() => renderFilmstrips());
+          page._procPromise = bakeP;
+        });
+
+        btnMosaicClear.addEventListener('click', async () => {
+          const page = getCurrentPage();
+          if (!page || !page.mosaicStrokes || page.mosaicStrokes.length === 0) return;
+          page.mosaicStrokes = [];
+          page._procDirty = true;
+          syncMosaicUI();
+          scheduleMosaicRender();
+          playTone(400, 0.05, 0.07);
+          const bakeP = applyMosaicToPage(page, { encodeBlob: true }).then(() => renderFilmstrips());
+          page._procPromise = bakeP;
+        });
+
+        const _origExitMosaic = exitEditorView;
+        exitEditorView = async function (opts) {
+          if (editorMode === 'mosaic') editorMode = 'preview';
+          mosaicCursor = null;
+          mosaicBar.classList.remove('open');
+          btnToggleMosaic.classList.remove('active');
+          return await _origExitMosaic(opts);
+        };
+
+        // 6. 畫布手勢攔截（在 capture 階段處理馬賽克塗抹）
+        editorCanvas.addEventListener('pointerdown', async (e) => {
+          if (currentView !== 'editor' || editorMode !== 'mosaic') return;
+          const page = getCurrentPage();
+          if (!page) return;
+
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          try { editorCanvas.setPointerCapture(e.pointerId); } catch (err) {}
+
+          const { cx, cy } = pointerToCanvasPos(e);
+          const { x: ix, y: iy, w: iw, h: ih } = editorImgTransform;
+          if (!iw || !ih) return;
+
+          const rawNx = (cx - ix) / iw;
+          const rawNy = (cy - iy) / ih;
+          if (rawNx < -0.04 || rawNx > 1.04 || rawNy < -0.04 || rawNy > 1.04) return;
+
+          const nx = clamp(rawNx, 0, 1);
+          const ny = clamp(rawNy, 0, 1);
+
+          if (!Array.isArray(page.mosaicStrokes)) page.mosaicStrokes = [];
+          await ensureMosaicBaseBitmap(page);
+
+          const stroke = { radius: mosaicBrushRadius, points: [{ x: nx, y: ny }] };
+          page.mosaicStrokes.push(stroke);
+          page._procDirty = true;
+          mosaicDrawing = { pointerId: e.pointerId, page, stroke };
+          mosaicCursor = { x: nx, y: ny };
+
+          syncMosaicUI();
+          scheduleMosaicRender();
+        }, true);
+
+        editorCanvas.addEventListener('pointermove', (e) => {
+          if (currentView !== 'editor' || editorMode !== 'mosaic') return;
+          if (!mosaicDrawing || mosaicDrawing.pointerId !== e.pointerId) return;
+
+          e.preventDefault();
+          e.stopImmediatePropagation();
+
+          const { cx, cy } = pointerToCanvasPos(e);
+          const { x: ix, y: iy, w: iw, h: ih } = editorImgTransform;
+          const nx = clamp((cx - ix) / iw, 0, 1);
+          const ny = clamp((cy - iy) / ih, 0, 1);
+
+          const pts = mosaicDrawing.stroke.points;
+          const last = pts[pts.length - 1];
+          if (Math.hypot(nx - last.x, ny - last.y) >= 0.004) {
+            pts.push({ x: nx, y: ny });
+          }
+          mosaicCursor = { x: nx, y: ny };
+          scheduleMosaicRender();
+        }, true);
+
+        function finishMosaicStroke(e) {
+          if (!mosaicDrawing || mosaicDrawing.pointerId !== e.pointerId) return;
+          if (currentView === 'editor' && editorMode === 'mosaic') {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          }
+          const page = mosaicDrawing.page;
+          mosaicDrawing = null;
+          mosaicCursor = null;
+          scheduleMosaicRender();
+
+          const bakeP = applyMosaicToPage(page, { encodeBlob: true }).then(() => {
+            renderFilmstrips();
+          });
+          page._procPromise = bakeP;
+        }
+
+        editorCanvas.addEventListener('pointerup', finishMosaicStroke, true);
+        editorCanvas.addEventListener('pointercancel', finishMosaicStroke, true);
+      })();
       
 
     })();
