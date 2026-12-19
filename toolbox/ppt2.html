@@ -232,8 +232,65 @@
   .custom-page-box input:focus { box-shadow: none; }
   .custom-page-box span { font-size: 0.84rem; color: var(--ink-muted); }
 
+  /* 課文講義模式 BAR 開關 */
+  .mode-bar-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #ffffff;
+    border: 1.5px solid var(--border-line);
+    border-radius: 10px;
+    padding: 11px 14px;
+    margin-bottom: 18px;
+    cursor: pointer;
+    user-select: none;
+    transition: all 0.22s ease;
+  }
+  .mode-bar-wrap:hover {
+    border-color: var(--sage);
+  }
+  .mode-bar-wrap.active {
+    background: #f0fdfc;
+    border-color: var(--teal);
+  }
+  .mode-bar-label {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--ink-sub);
+    transition: color 0.22s ease;
+  }
+  .mode-bar-wrap.active .mode-bar-label {
+    color: var(--teal);
+  }
+  .toggle-track {
+    position: relative;
+    width: 48px;
+    height: 26px;
+    border-radius: 999px;
+    background: #dcd8cf;
+    transition: background-color 0.24s ease;
+    flex-shrink: 0;
+  }
+  .toggle-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 2px 5px rgba(44, 62, 58, 0.2);
+    transition: transform 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .mode-bar-wrap.active .toggle-track {
+    background: var(--teal);
+  }
+  .mode-bar-wrap.active .toggle-thumb {
+    transform: translateX(22px);
+  }
+
   .actions-bar {
-    margin-top: 24px;
+    margin-top: 20px;
   }
 
   .btn-primary {
@@ -293,7 +350,7 @@
     font-size: 1.12rem;
     font-weight: 700;
     color: #1F3A3D;
-    letter-spacing: 3px;
+    letter-spacing: 2px;
     margin-bottom: 14px;
   }
 
@@ -471,7 +528,7 @@
   <div class="field-group">
     <div class="field-label">
       <span>簡報頁數</span>
-      <span class="field-hint">5–60 頁</span>
+      <span class="field-hint">5–80 頁</span>
     </div>
     <div class="page-control-wrap">
       <div class="page-pills">
@@ -481,7 +538,7 @@
         <button type="button" class="page-pill" onclick="setPageCount(35, this)">35 頁</button>
       </div>
       <div class="custom-page-box">
-        <input type="number" id="slideCountInput" value="25" min="5" max="60" oninput="onCustomPageInput(this)">
+        <input type="number" id="slideCountInput" value="25" min="5" max="80" oninput="onCustomPageInput(this)">
         <span>頁</span>
       </div>
     </div>
@@ -498,7 +555,7 @@
         <option value="morandi_mono">石膏白 × 暖炭灰</option>
       </select>
     </div>
-   <div>
+    <div>
       <label class="field-label" for="imageStrategy">圖片與背景</label>
       <select id="imageStrategy">
         <option value="bg_photo" selected>藝術創意</option>
@@ -506,7 +563,7 @@
         <option value="no_photo">純色幾何</option>
       </select>
     </div>
-      </div> <!-- ◀ 就是少了這個結束標籤 </div> -->
+  </div>
 
   <!-- 5. 特別要求 -->
   <div class="field-group">
@@ -516,6 +573,23 @@
     </label>
     <textarea id="extraFocus" rows="2" placeholder="例：重點拆解文章結構、加入小組討論任務…"></textarea>
   </div>
+
+  <!-- 6. 課文講義模式 BAR 開關（預設圓形在左） -->
+  <div
+    class="mode-bar-wrap"
+    id="lectureModeBar"
+    role="switch"
+    aria-checked="false"
+    tabindex="0"
+    onclick="toggleLectureMode()"
+    onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleLectureMode();}"
+  >
+    <span class="mode-bar-label">課文講義模式</span>
+    <span class="toggle-track" aria-hidden="true">
+      <span class="toggle-thumb"></span>
+    </span>
+  </div>
+  <input type="hidden" id="lectureMode" value="0">
 
   <!-- 主按鈕 -->
   <div class="actions-bar">
@@ -531,7 +605,7 @@
 <!-- 確認視窗 -->
 <div id="agentGuardModal" class="modal-overlay" onclick="if(event.target===this) closeGuardModal()">
   <div class="guard-card">
-    <div class="guard-head">行前確認</div>
+    <div id="guardHeadTitle" class="guard-head">行前確認</div>
     <div class="step-stack">
       <div id="guardUploadBox" class="step-box is-upload">
         <div class="step-top">
@@ -570,8 +644,22 @@
 <div id="toast" class="toast">已複製指令</div>
 
 <script>
-  const STORAGE_KEY = "shensi_prep_ppt_state_v1";
+  const STORAGE_KEY = "shensi_prep_ppt_state_v2";
   let pendingPromptText = "";
+
+  function applyLectureModeUI(isActive) {
+    const bar = document.getElementById('lectureModeBar');
+    const input = document.getElementById('lectureMode');
+    input.value = isActive ? '1' : '0';
+    bar.classList.toggle('active', !!isActive);
+    bar.setAttribute('aria-checked', isActive ? 'true' : 'false');
+  }
+
+  function toggleLectureMode() {
+    const current = document.getElementById('lectureMode').value === '1';
+    applyLectureModeUI(!current);
+    saveFormState();
+  }
 
   function saveFormState() {
     try {
@@ -582,7 +670,8 @@
         slideCountInput: document.getElementById('slideCountInput').value,
         paletteStyle: document.getElementById('paletteStyle').value,
         imageStrategy: document.getElementById('imageStrategy').value,
-        extraFocus: document.getElementById('extraFocus').value
+        extraFocus: document.getElementById('extraFocus').value,
+        lectureMode: document.getElementById('lectureMode').value === '1'
       };
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {}
@@ -602,6 +691,9 @@
       }
       if (typeof state.extraFocus === 'string') {
         document.getElementById('extraFocus').value = state.extraFocus;
+      }
+      if (typeof state.lectureMode === 'boolean') {
+        applyLectureModeUI(state.lectureMode);
       }
       if (state.paletteStyle && document.querySelector(`#paletteStyle option[value="${state.paletteStyle}"]`)) {
         document.getElementById('paletteStyle').value = state.paletteStyle;
@@ -654,7 +746,7 @@
     saveFormState();
   }
 
-function safeOpenGem(url) {
+  function safeOpenGem(url) {
     const isAppleDevice = /Macintosh|iPhone|iPad|iPod/i.test(navigator.userAgent);
     if (isAppleDevice) {
       (window.top || window).location.href = url;
@@ -692,12 +784,13 @@ function safeOpenGem(url) {
   }
 
   function buildPrepPrompt() {
+    const isLectureMode = document.getElementById('lectureMode').value === '1';
     const topic = document.getElementById('lessonTopic').value.trim();
     const sourceMode = document.getElementById('sourceMode').value;
     const materialText = document.getElementById('materialText').value.trim();
     let pageCount = parseInt(document.getElementById('slideCountInput').value, 10);
-    if (isNaN(pageCount) || pageCount < 5) pageCount = 15;
-    if (pageCount > 60) pageCount = 60;
+    if (isNaN(pageCount) || pageCount < 5) pageCount = 25;
+    if (pageCount > 80) pageCount = 80;
 
     const paletteStyle = document.getElementById('paletteStyle').value;
     const imageStrategy = document.getElementById('imageStrategy').value;
@@ -710,7 +803,7 @@ function safeOpenGem(url) {
       'morandi_mono': '莫蘭迪高冷灰階美學：石膏白（#F4F2EE）、月岩灰（#DCD9D2）與暖炭灰（#272624）大面積交替，僅以極低飽和的暗鐵鏽紅（#99534B）或灰褐線條作視覺焦點。'
     };
 
-   let imageRule = "";
+    let imageRule = "";
     if (imageStrategy === 'bg_photo') {
       imageRule = `【多元化圖文排版 ＋ 背景／插畫配搭（高度切題）】：
    - **切題為先，風格多元**：根據每一頁具體主題與課文意象，利用搜尋工具下載**高度切題**、高清無浮水印的公版名畫、歷史影像、建築攝影或水彩／版畫風格藝術插圖（如工具支援亦可視乎頁面意境繪製水彩或極簡插畫）。
@@ -739,6 +832,91 @@ function safeOpenGem(url) {
       materialSection = `【備課材料補充】：\n${materialText}\n（並請整合我隨後上傳的附件內容。）`;
     }
 
+    // ================ 課文講義模式專用 Prompt ================
+    if (isLectureMode) {
+      return `# Role & Goal
+你是兼具當代藝術館策展審美與資深中學中文教師專業的簡報設計師。請深入消化教學材料，為教師設計一套**「課文講義模式」**教學簡報：既保有**莫蘭迪灰調美學、多元圖文版型與不同形式的高解析概念圖表**，又完整承載課文分段精讀與賞析流程，透過 Python（\`python-pptx\` + 高解析繪圖 + LibreOffice 轉圖驗收）輸出 **16:9 可編輯 \`.pptx\`**。
+
+# 一、核心設定
+- **模式**：**課文講義模式（完整分段精讀版）**
+- **課題**：${topic ? topic : '（依材料自動提煉清晰準確的課題）'}
+- **精準頁數**：**嚴格等於 \`${pageCount}\` 頁**（程式須斷言 \`assert len(prs.slides) == ${pageCount}\`）
+- **配色策略**：${paletteMap[paletteStyle]}
+${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}${materialSection}
+
+# 二、課文講義教學結構鐵律（必須嚴格按此順序編排）
+整份簡報必須按照以下清晰的教學脈絡推進，不可顛倒或遺漏：
+1. **封面與題解導讀**：點出課題、作者背景與寫作緣起（如材料附有題解，須簡明納入）。
+2. **逐段精讀循環（本簡報核心主體）**：
+   - 先將全文原文按文意與層次**劃分為若干個清晰的「結構段」**（例如結構段一、二、三……）。
+   - **每一個結構段都必須嚴格執行「先文本、後析賞」兩步**：
+     * **第一步｜結構段原文（＋語譯）**：**完整展示該結構段的原文**，嚴禁刪節省略。**若本篇屬於文言篇章，該結構段原文頁必須附有對應的白話語譯**（可同頁左右／上下對照，或因篇幅較長而拆為「原文＋語譯（一）、（二）」，並可按需要附極精簡關鍵詞解，但絕不堆砌成密麻字典牆）；若屬白話現代篇章，則呈現完整原文段落即可。
+     * **第二步｜該結構段的概括、分析與賞析**：緊接在該段原文（與語譯）頁面之後，必須安排該結構段的**段落內容概括**、**文意脈絡與情感／論點分析**，以及**字詞／句式／意象賞析**。
+3. **文章寫作手法**：
+   - 在**所有結構段精讀完成之後**，獨立統整並剖析全篇的**寫作手法與藝術特色**（如結構佈局、修辭技巧、情景理交融、對比襯托、語言特色等）。
+4. **全文總結**：
+   - 壓軸安排**全文總結**，收束全篇中心思想、情理昇華與整體結構脈絡。
+
+# 三、打破公式化：多元化版型與不同形式圖表（最高優先級）
+嚴禁因為是課文講義就變成單調的純文字簡報！**生成程式碼前，必須先為這 ${pageCount} 頁逐頁規劃不同版型編號，確保連續 3 頁絕不重複版型，全份展現 8–10 種以上構圖形式**：
+1. **典籍原文語譯對讀變體（用於結構段原文＋語譯頁，須交替變換）**：
+   - *左原文右語譯雙欄頁*（左側暖灰襯底放 \`14–16.5pt\` 原文，右側留白放 \`12–13.5pt\` 語譯與微標註）；
+   - *上原文下雙欄語譯頁*（上方橫向展開原文，下方以細線分雙欄承載語譯與核心詞釋）；
+   - *畫框配圖＋原文語譯頁*（一側置切題意象插圖／攝影，另一側整齊排布原文片段與白話對譯）。
+2. **結構段概括與賞析版型（須交替變換）**：
+   - *非對稱 3:7 分割頁*（左放結構段號與段落概括，右展開細緻賞析）；
+   - *雜誌式藝廊圖文頁*（配圖＋原著金句摘錄＋右側開放式三層剖析）；
+   - *鏡像出血圖文頁*、*寬景橫幅＋三欄網格頁*、*貼邊色塊拼貼頁*、*L 型負空間留白頁*、*開放式階梯遞進頁*、*滿版暗底轉場金句頁*。
+3. **不同形式的高解析莫蘭迪圖表（必備，至少 4 種不同形式）**：
+   - 在**結構段分析賞析、文章寫作手法及全文總結**中，務必以高解析繪圖嵌入**至少 4 種不同形式的圖表／視覺圖解**，例如：
+     * **情感／心境起伏折線圖**（呈現作者在各結構段的情緒轉折）；
+     * **文章結構脈絡／起承轉合圖**（視覺化展示各結構段如何推進與前後呼應）；
+     * **哲理／意象座標軸或同心圓層次圖**（拆解寫作手法或核心意念）；
+     * **對比矩陣／多維對照圖**（整理寫作手法或全文總結的對比關係）。
+   - 圖表須嚴格沿用同套莫蘭迪色盤，字型以 \`fc-list\` 鎖定襯線宋體（如 \`Noto Serif CJK TC\`），零 \`□\` 亂碼。
+
+# 四、語言風格與去 AI 腔鐵律（極重要，嚴禁生硬拼湊）
+1. **嚴禁 AI 式空洞造詞**：
+   - 絕對禁止拼湊語義含糊、生硬做作的偽文青四字詞或流行空話（例如「留白隱逸」「詩意棲居」「靈魂共鳴」「情緒價值」「視聽盛宴」「張力拉滿」「時空褶皺」「精神原鄉」等）。
+2. **用字準確、自然、有實質教學意義**：
+   - 所有標題、概括、賞析與語譯必須寫得像香港資深中文教師在課堂上真正會說、寫得進講義的自然繁體中文——直白點出具體概念，言之有物、邏輯明確。
+
+# 五、分級控字、長文本分塊與防文字溢出鐵律
+1. **防文字超出容器與課室可讀底線（絕對零容錯）**：
+   - **嚴禁任何文字跨出方框、色塊或頁面邊界！**
+   - 課室投影可讀底線：**語譯與分析正文不得低於 \`12pt\`**（詞注不得低於 \`11.5pt\`，原文建議 \`14–17pt\`），行距維持 \`1.45–1.7\`。
+   - Python 腳本必須依「框寬可容納中文字數 ＋ 行距 ＋ 段落空隙」精準計算高度，並**額外預留至少 \`0.4 in\` 的底部與左右內距餘裕**。**一旦某結構段原文＋語譯單頁放不下，必須拆分為連續兩頁（標示如 \`（一）\`、\`（二）\`）再接該段的概括賞析，嚴禁縮小字體硬塞！**
+2. **分級控字策略**：
+   - **結構段原文＋語譯頁**：**不受 200 字上限限制**，以「完整呈現該段原文與準確語譯、字級清晰」為最高準則，透過合理切段與雙欄排版容納。
+   - **結構段概括賞析、寫作手法與總結頁**：保持洗鍊深度與留白（**約 100–180 字**），善用小標、短句與圖表消化重點。
+   - **表格與矩陣頁**：每格精簡少字（**約 4–15 字**）。
+3. **頁數分配優先級**：
+   - 在 \`${pageCount}\` 頁額度內，先為所有結構段的「原文＋語譯」及「概括分析賞析」預留足夠分塊頁數，再分配寫作手法與全文總結頁面，確保同時達成 \`assert len(prs.slides) == ${pageCount}\` 與版面零擁擠。
+4. **頁尾、頁碼與備忘錄規範**：
+   - **左下角完全留白**：嚴禁放置任何小字頁腳或課題名稱。
+   - **右下角頁碼清晰易看**：字級 **\`12–14pt\`**、高對比（如莫蘭迪點題色當前頁碼配淡灰總頁數 \`26 / ${pageCount}\`）。
+   - **不寫講者備忘錄**：保持 \`notes_slide\` 完全空白。
+
+# 六、典雅字體鎖定與防走樣技術（嚴禁變成微軟正黑體）
+1. **PowerPoint 原生可直用字體**：全份簡報文字**嚴格指定系統原生典雅襯線明體 \`PMingLiU\`（新細明體）**（局部引文或大標題可配 \`DFKai-SB\` 標楷體點綴；**全篇嚴禁使用微軟正黑體、Arial 或粗黑體**）。
+2. **底層 XML 東亞字型鎖定（必做）**：自訂函式透過 \`oxml\` 為每個文字 \`run\` 的 \`rPr\` 及母片 \`theme\` 的 \`majorFont\`／\`minorFont\` **同時寫入 \`<a:latin typeface="PMingLiU"/>\` 與 \`<a:ea typeface="PMingLiU"/>\`**，確保 PowerPoint 開啟後 100% 維持典雅新細明體。
+
+# 七、圖片與圖文排版規範
+- ${imageRule}
+
+# 八、Python 生成與強制驗收（Self-Inspection）
+1. 設定 16:9 尺寸（\`13.333 x 7.5 in\`），嚴密計算文字框寬高，絕不溢出。
+2. **轉圖逐頁嚴格驗收**：先轉臨時 PDF 再匯出各頁 PNG 截圖（驗收後刪除臨時檔），逐頁核對：
+   - 總頁數精準等於 \`${pageCount}\` 頁；
+   - **核對講義流程順序**：確實依「各結構段（原文＋語譯 → 該段概括、分析與賞析）→ 文章寫作手法 → 全文總結」推進，文言篇原文無刪節且附語譯；
+   - **核對版型與圖表多樣性**：相鄰頁碼構圖各異，且包含多種不同形式的高解析圖表；
+   - **逐框檢查容器底線與右邊界**：確保 0% 文字溢出、0% 被邊框截斷，正文／語譯字級清晰（≥ 12pt）；
+   - 文案自然平實（無生硬 AI 造詞），左下角全空，右下角頁碼清晰；無 \`□\` 亂碼。
+   發現任何瑕疵必須立即修改腳本重新生成並覆蓋後方可交付。
+3. **最終交付**：只輸出並交付唯一實體簡報檔 \`/mnt/data/課堂簡報.pptx\`（切勿輸出 PDF 檔，亦無須於對話框列出逐頁文字稿）。`;
+    }
+
+    // ================ 標準備課簡報模式 Prompt ================
     return `# Role & Goal
 你是兼具當代藝術館策展審美與教育專業的簡報設計師。請深入消化教學材料，自動判斷程度與語境，設計一套**莫蘭迪灰調、版型豐富多元且絕不公式化**、內容紮實且文字自然通順的教學簡報，透過 Python（\`python-pptx\` + 高解析繪圖 + LibreOffice 轉圖驗收）輸出 **16:9 可編輯 \`.pptx\`**。
 
@@ -778,7 +956,7 @@ ${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}${materialSection}
    - **表格（Table）與多欄對照頁面必須精簡少字**：每格僅限關鍵詞或極短短語（**約 4–15 字**），格內留白充足。
 3. **頁尾、頁碼與備忘錄規範**：
    - **左下角完全留白**：嚴禁放置任何小字頁腳或課題名稱。
-   - **右下角頁碼清晰易看**：字級 **\`12–14pt\`**、高對比（如莫蘭迪點題色當前頁碼配淡灰總頁數 \`26 / 35\`），清楚好讀。
+   - **右下角頁碼清晰易看**：字級 **\`12–14pt\`**、高對比（如莫蘭迪點題色當前頁碼配淡灰總頁數 \`26 / ${pageCount}\`），清楚好讀。
    - **不寫講者備忘錄**：保持 \`notes_slide\` 完全空白。
 
 # 五、典雅字體鎖定與防走樣技術（嚴禁變成微軟正黑體）
@@ -811,7 +989,11 @@ ${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}${materialSection}
       return;
     }
 
+    const isLecture = document.getElementById('lectureMode').value === '1';
     pendingPromptText = buildPrepPrompt();
+
+    document.getElementById('guardHeadTitle').textContent =
+      isLecture ? '行前確認 · 課文講義模式' : '行前確認';
 
     const needUpload = (sourceMode === 'attach' || sourceMode === 'both');
     document.getElementById('guardUploadBox').style.display = needUpload ? 'flex' : 'none';
@@ -827,7 +1009,7 @@ ${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}${materialSection}
     document.getElementById('agentGuardModal').style.display = 'none';
   }
 
- function confirmAndOpenGemini() {
+  function confirmAndOpenGemini() {
     saveFormState();
     closeGuardModal();
     copyTextToClipboard(pendingPromptText).then(() => {
