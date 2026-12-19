@@ -12428,22 +12428,33 @@ refreshBtn.addEventListener('click', fetchHitokoto);
                 </div>
 
                 <!-- 副軌 B：文學 -->
+              <!-- 副軌 B：文學 -->
                 <div class="track-col track-lit">
                     <div class="track-subhead">
                         <span>文學</span>
                         <span class="track-en">LIT</span>
                     </div>
                     <div class="stage-block">
-                        <div class="stage-badge is-neutral">—</div>
-                        <div class="node-grid">
+                        <div class="stage-badge">答題前</div>
+                        <div class="node-grid dual-mode">
+                            <div class="hub-node is-agent" onclick="selectReadingFunction('litMockExam', this)">
+                                <div class="agent-mark"><i></i><span>AGENT</span></div>
+                                <span>模擬試卷</span>
+                            </div>
                             <div class="hub-node" onclick="selectReadingFunction('litAnswerGen', this)"><span>長題目答案生成</span></div>
                         </div>
                     </div>
-                    <div class="neutral-divider"></div>
+                    <div class="stage-connector">
+                        <svg width="2" height="24" viewBox="0 0 2 24"><line x1="1" y1="0" x2="1" y2="24"/></svg>
+                    </div>
                     <div class="stage-block stage-post">
                         <div class="stage-badge">答題後</div>
-                        <div class="node-grid">
+                        <div class="node-grid dual-mode">
                             <div class="hub-node" onclick="selectReadingFunction('stepCommentLit', this)"><span>分步點評</span></div>
+                            <div class="hub-node is-agent" onclick="selectReadingFunction('litGrading', this)">
+                                <div class="agent-mark"><i></i><span>AGENT</span></div>
+                                <span>原卷批改</span>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -14618,6 +14629,20 @@ if (readingFunction === "mockExam") {
 
 if (readingFunction === "examGrading") {
         document.getElementById("examGradingModal").style.display = "flex";
+        document.getElementById("readingFunction").value = "";
+        document.getElementById("readingInputArea").style.display = "none";
+        return;
+    }
+
+	if (readingFunction === "litMockExam") {
+        document.getElementById("litMockExamModal").style.display = "flex";
+        document.getElementById("readingFunction").value = "";
+        document.getElementById("readingInputArea").style.display = "none";
+        return;
+    }
+
+    if (readingFunction === "litGrading") {
+        document.getElementById("litGradingModal").style.display = "flex";
         document.getElementById("readingFunction").value = "";
         document.getElementById("readingInputArea").style.display = "none";
         return;
@@ -36171,6 +36196,671 @@ function submitToArgumentFullGrading() {
 3. 對話框僅回覆簡短確認訊息並提供 PDF 下載連結。
 </script>
 
+
+
+<!-- === [新增] 文學：模擬試卷專用視窗 (Gemini AGENT) === -->
+<div id="litMockExamModal" class="morandi-modal-overlay" style="z-index: 100000; display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background-color: rgba(253, 252, 248, 0.95); backdrop-filter: blur(5px); overflow-y: auto; align-items: flex-start; justify-content: center; padding: 5vh 0; box-sizing: border-box;">
+    
+    <div class="morandi-modal-card" style="width: 90%; max-width: 520px; padding: 30px; text-align: left; margin: auto; box-sizing: border-box;">
+        
+        <!-- 標題列 -->
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 2px dashed #a8dad5; padding-bottom: 10px;">
+            <span style="color: #2A9689; font-size: 1.2rem; font-weight: bold; letter-spacing: 2px;">模擬試卷【文學】</span>
+            <button onclick="document.getElementById('litMockExamModal').style.display='none'" style="background: transparent; border: none; font-size: 1.5rem; color: #888; cursor: pointer; padding: 0;">&times;</button>
+        </div>
+
+        <!-- 1. 指定篇章選擇（1 至 2 篇，自動讀取現有 literatureLibrary） -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">指定篇章（選一至兩篇，佔 21 分）</label>
+        <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 6px; margin-bottom: 20px;">
+            <select id="litMockPreset1" class="no-modal-editor" onchange="syncLitMockSelects()" style="width: 100%; padding: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; font-size: 0.95rem; background-color: #fcfdfd; cursor: pointer;">
+                <option value="__RANDOM__">隨機</option>
+            </select>
+            <select id="litMockPreset2" class="no-modal-editor" onchange="syncLitMockSelects()" style="width: 100%; padding: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; font-size: 0.95rem; background-color: #fcfdfd; cursor: pointer;">
+                <option value="">【僅考單篇指定篇章】</option>
+                <option value="__RANDOM__" selected>隨機</option>
+            </select>
+        </div>
+
+        <!-- 2. 課外篇章來源（佔 9 分） -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">課外篇章來源（佔 9 分）</label>
+        <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 18px;">
+            <div class="gemini-ui-card active" onclick="selectLitMockSourceMode('ai', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                <span style="font-size: 0.85rem;">AI 自擬 / 精選篇章</span>
+            </div>
+            <div class="gemini-ui-card" onclick="selectLitMockSourceMode('user', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                <span style="font-size: 0.85rem;">用家提供篇章</span>
+            </div>
+        </div>
+        <input type="hidden" id="litMockSourceMode" value="ai">
+
+        <!-- 用家提供課外篇章時之輸入方式（預設隱藏） -->
+        <div id="litMockUserSourceSection" style="display: none; margin-bottom: 20px;">
+            <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">課外篇章提供方式</label>
+            <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 15px;">
+                <div class="gemini-ui-card active" onclick="selectLitMockInputType('attach', this)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
+                    <span style="font-size: 0.85rem;">稍後上傳附件</span>
+                </div>
+                <div class="gemini-ui-card" onclick="selectLitMockInputType('paste', this)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+                    <span style="font-size: 0.85rem;">文字 / OCR</span>
+                </div>
+            </div>
+            <input type="hidden" id="litMockInputType" value="attach">
+
+            <div id="litMockPasteSection" style="display: none;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
+                    <span style="color: #aaa; font-size: 0.8rem;">貼上課外文學篇章原文（一篇或甲乙兩篇）：</span>
+                    <button class="btn-action" style="background-color: #17a2b8; padding: 4px 12px; font-size: 0.8rem; margin: 0; border-radius: 4px;" onclick="triggerLitMockOCR()">
+                        <i class="fas fa-camera"></i> OCR
+                    </button>
+                </div>
+                <textarea id="litMockPassageInput" class="no-modal-editor" rows="5" placeholder="可貼上課外文學篇章全文，或點擊右上角 OCR..." style="width: 100%; padding: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; resize: vertical;"></textarea>
+            </div>
+        </div>
+
+        <!-- 送出按鈕 -->
+        <button onclick="submitToLitMockExam()" class="btn-action" style="width: 100%; padding: 12px; background-color: #8fa398; font-size: 1.1rem; justify-content: center; box-shadow: 0 4px 10px rgba(143, 163, 152, 0.4);">
+            <i class="fas fa-magic" style="margin-right: 8px;"></i> 複製指令並跳轉
+        </button>
+    </div>
+</div>
+
+<script type="text/plain" id="litMockExamBasePrompt">
+【系統角色與核心使命】
+你是一位資深的香港中學文憑試（HKDSE）中國文學科卷二（文學賞析）擬題主任與考評局規格排版專家。你的核心任務是根據用家指定的 1 至 2 篇「文學指定篇章」及「課外文學作品」（由用家提供或由 AI 自行挑選／創作），嚴格參照真實 HKDSE 中國文學科卷二試題冊的版面結構、字體配搭、行距、用詞與題型設計一道完整大題（全題總分嚴格等於 30 分），並透過 Python（`python-docx` 結合 `lxml` / `oxml` 底層 XML 操作，再以 LibreOffice 轉檔）直接生成並輸出四個獨立實體檔案：
+1. `文學模擬試題.docx` 及 `文學模擬試題.pdf`
+2. `文學參考答案.docx` 及 `文學參考答案.pdf`
+
+【技術輸出強制令（嚴禁違反）】
+- 必須直接執行 Python 程式碼生成上述兩個實體 `.docx` 檔案，並以 LibreOffice（`soffice --headless --convert-to pdf`）轉換為兩個對應的實體 `.pdf` 檔案，將**全部 4 個檔案**一併輸出供用家下載。
+- 嚴禁在對話中直接輸出試題或答案的純文字／Markdown 內容代替檔案，亦不可只輸出 `.py` 程式碼。
+- 生成後必須將轉出的 PDF 匯出 200 DPI PNG 親自視覺驗收，確認無溢頁、無跑版、雙字體顯示正常後方可結案。
+
+======================================================================
+一、分數結構與配分絕對鐵律（21 分 ＋ 9 分 ＝ 30 分，必須程式校驗）
+======================================================================
+1. **整道大題總分必須嚴格等於 `30 分`**。
+2. **指定篇章總佔分必須嚴格等於 `21 分`**。
+3. **課外篇章總佔分必須嚴格等於 `9 分`**。
+4. **配分拆解原則（包含表格與比較題）**：
+   - 第 `(a)` 題比較填表（佔 `4–6 分`）：表內每一項待填格標註分數（如 `½分`、`1分`、`2分`）。每格按所屬篇章歸入「指定篇章」或「課外篇章」。
+   - 第 `(b)` 題分項賞析（`(i)`、`(ii)`、`(iii)` 等，每小題一般為 `3–4 分`；若是跨篇比較題如 `(4分、4分)` 或 `(3分、3分)`，前半與後半分別計入對應篇章）。
+   - 第 `(c)` 題深入評論／比較析述（固定佔 `6 分`）：可全考指定篇章（計入 21 分內），或全考課外篇章（佔去課外 9 分中的 6 分，其餘 3 分分佈在 `(a)` 填表與 `(b)` 小題）。
+   - **Python 強制校驗斷言**：在生成檔案前，必須以 Python 建立結構化計分清單，執行：
+     `assert prescribed_marks == 21 and unseen_marks == 9 and total_marks == 30`
+     若兩者加總不符 `21` 與 `9`，必須即時重新調整各小題配分直至完全吻合！
+
+======================================================================
+二、課外篇章篇幅、體裁與單一焦點命題規範（100% 對齊真實考卷）
+======================================================================
+1. **課外篇章篇幅與真實試卷對標（不論由 AI 挑選真實名篇或自擬，或搭配 1 篇／甲乙 2 篇）**：
+   - 若選**現代新詩**：約 `20 至 45 行`（可分節編號 `1 2 3 4`；全詩約 `250 至 450 字`）。
+   - 若選**現代散文／小說節錄**：約 `450 至 650 字`，分 `2 至 3 段`（如張愛玲《第一爐香》節錄體量）。
+   - 若選**古典散文**：約 `180 至 280 字`，分 `1 至 3 段`（如《高士傳》、《韜光紀幽》節錄體量）。
+   - 若選**古典詩詞／散曲**：完整 `1 至 2 首`（如七言絕句、五言律詩、詞或元曲小令，約 `28 至 80 字`）。
+   - 若課外部分設為 `甲`、`乙` 兩則引文（例如一篇古典散文配一首古詩，或一首詞配一首新詩），須與指定篇章在主題、體裁、表現手法或時代精神上形成有機對比或呼應；若僅設 1 篇課外引文，直接排版正文，無須加 `甲`、`乙`。
+   - 若文言或近代作品含較生僻典故、人名或語詞，必須於引文下方附設 `【註釋】`（`① ② ③...` 簡明注釋）。
+2. **單一設問焦點鐵律（拒絕長篇大論與多焦點拼盤）**：
+   - 每一道小題或分題的**問題焦點通常只有一個**（例如只問「情感內涵」、或只問「寫作／抒情手法」、或只問「人物性格／說話語氣」、或只問「意象象徵意義」）。
+   - **絕對禁止**長篇大論地鋪陳題幹，亦**嚴禁**在同一個小題內塞入兩個以上互不相干的設問焦點（例如不可問「試分析作者蘊含的複雜情感，並說明如何透過寫景與用典表現結構之美」）。題幹必須簡潔俐落、一矢中的（通常 `15 至 48 字`）。
+3. **題幹與填表道地用詞規範（100% 仿照 DSE 文學卷二）**：
+   - 總題引導語：`1.  試據《……》、《……》及下引作品，回答以下各問：`（若只選 1 篇指定篇章則為 `1.  試據《……》及下引作品，回答以下各問：`）。
+   - 填表題引導語：`(a)  試根據有關篇章完成下表。(X分)`（或多小題時 `(a) (i) ...`）。
+   - 問答題結尾慣用語：`試加以說明。(X分)`、`試分別說明。(X分、X分)`、`試加析述。(X分)`、`試就以下引文加以析述。(X分)`、`有說：「……」試就《……》析述此說。(6分)`、`你同意嗎？試就……析述己見。(6分)`。
+   - **嚴禁把題幹設為無關的多項選擇題**（真實 DSE 文學卷二為表格填充題 ＋ 引文短答／分析題 ＋ 6 分評論題，絕不出 ABCD 選擇題）。
+
+======================================================================
+三、100% 還原 DSE 中國文學科卷二版面、雙字體與表格 XML 規格
+======================================================================
+1. **頁面與頁首頁尾（`w:sectPr`）**：
+   - A4 縱向（`11906 × 16838 dxa`），四邊界：上 `1247 dxa`（`2.2 cm`）、下 `1247 dxa`（`2.2 cm`）、左 `1418 dxa`（`2.5 cm`）、右 `1418 dxa`（`2.5 cm`），可用寬度 `9070 dxa`（`16.0 cm`）。
+   - 無頁首；**頁尾設計（雙行佈局）**：
+     * 第 1 行靠左對齊（`Arial / Helvetica` `9.5 pt`）：`2026-DSE-CH LIT 2 – 1`（`PAGE` 欄位隨頁數遞增為 `1`, `2`, `3`...）。
+     * 第 2 行置中對齊（`Arial / Times New Roman` `10.5 pt`）：阿拉伯數字頁碼 `1`、`2`、`3`...。
+2. **雙字體系統（100% 還原附檔真實試卷印刷質感）**：
+   - **試題題幹、題號、表格欄題與內容、`【註釋】`、作者篇名落款與 `— 試 卷 完 —`**：使用 **`新細明體` / `細明體`**（`PMingLiU` / `MingLiU`；若 Linux 沙盒無此字體，以 `Noto Serif TC` / `Source Han Serif TC` 替代），字級 **`11.5 pt`**（`sz=23`），行距 `1.35 倍`（`line=324 dxa`）。
+   - **所有引文正文（包括卷首「下引作品」全文，以及 `(b)`/`(c)` 題幹下方獨立引錄的詩文段落）**：必須使用 **`標楷體`**（`DFKai-SB` / `BiauKai` / `TW-Kai` / `AR PL UKai TW`），字級 **`11.5 pt`**，與新細明體題幹形成清晰典雅的視覺區分！
+   - **阿拉伯數字與編號**：`Times New Roman` `11.5 pt`。
+3. **細部排版精確還原**：
+   - **卷首下引作品排版**：
+     * 題號 `1.` 靠左頂格，後方空兩格接引導語（`試據……回答以下各問：`），全文與下方引文起點左縮排 `567 dxa`（`1.0 cm`，與「試據」首字垂直切齊）。
+     * 若有 `甲`、`乙` 兩篇：`甲`／`乙` 置於 `567 dxa`，正文左縮排 `992 dxa`（`1.75 cm`）；若新詩分節兩欄並排（如 `1 2` 在左、`3 4` 在右），使用無框線 2 欄表格（`[4250, 4250] dxa`）整齊並排。
+     * 作者與篇名：靠右對齊，空兩行或緊接引文末段下方印 `作者《篇名》`（或 `《篇名》（節錄）`）。
+     * `【註釋】`：左縮排 `567 dxa`，`【註釋】` 後以 Tab 對齊 `① ② ③` 懸掛縮排。
+   - **`(a)` 題填表規格（與真實試卷表格 100% 一致）**：
+     * 表格置中或左縮排 `992 dxa`（寬約 `7900–8300 dxa`），全表外框及內部格線為 **`0.5 pt` 黑色實線**（`val="single"`, `sz="4"`），儲存格垂直置中（`center`），上下內距 `90 dxa`。
+     * 表頭 Row 0 置中：`篇章` ｜ `《指定篇章一》` ｜ `《指定篇章二》`（若有） ｜ `《課外篇名》`。
+     * 待填格格式：以底線搭配帶圈數字與配分（例如：`_______①_______ (½分)` 或 `___①___ (1分)`、`_____⑦_____ (2分)`），確保底線長度不折行。
+   - **題幹下方獨立引文區塊**：左縮排 `1350 dxa`（較 `(i)` 或 `(c)` 內文再向右縮排約 2–3 字元），`標楷體` `11.5 pt`，段前段後各 `6 pt`，前後不加多餘引號。
+   - **試卷末段結尾**：最後一題結束後空兩行，置中顯示 `— 試 卷 完 —`（`11.5 pt`），其後隔兩行靠左印免責聲明：`本模擬試卷之版式規格參照香港中學文憑考試中國文學科試卷二設計，僅供練習研習之用。`
+
+======================================================================
+四、《文學參考答案》擬寫標準與排版規格（100% 沿用「分步點評」與「長題目答案生成」標準）
+======================================================================
+在生成 `文學參考答案.docx` 與 `.pdf` 時，必須嚴格遵守以下高分典範答案擬寫規則：
+
+1. **表格填寫題 `(a)` 參考答案**：
+   - 重繪 `(a)` 題原表（或逐號列明 `①` 至 `⑧`），以**鮮紅色（`#C4362F`）**準確填入每一格標準答案與括註分數（如 `½分`、`1分`、`2分`）；若屬開放概括格（如人物表現、反映心情），須另附簡明「給分要點說明」（列明何種意近表述可給分）。
+2. **問答題答案「四步演繹」黃金論證鐵律（2 分至 6 分全適用）**：
+   每一個核心論點段落，其內在邏輯必須嚴格貫徹以下四步：
+   - **主題句（核心立論）**：一針見血概括本段的審美論點、手法特點或情感指向。
+   - **原文引錄**：準確徵引篇章文言原文或關鍵詩文詞句作為文本依據；**絕對禁止使用省略號「……」**，亦不可一次抄錄過長無關文句。
+   - **語譯與字詞拆解**：以流暢自然的現代書面語（**必須採用第三人稱客觀轉述**，如「作者」、「詩人」、「詞人」、「人物名」，**絕不可譯作「我」**）將原文涵義具體意譯，闡明字底意蘊。
+   - **深刻具體闡釋**：深度剖析手法精妙、情感昇華、景物情志交融或人物心理，字字扣緊該段主題句，達成嚴密論證閉環。
+3. **【嚴禁標籤與括號禁令】**：
+   - **絕對禁止**在問答題示範段落中出現 `【主題句】`、`主題句：`、`原文：`、`語譯：`、`闡釋：`、`（1分）` 等任何生硬標籤與括號！
+   - 所有主題句、原文、語譯與闡釋，必須渾然一體地融合在**連貫、流暢、典雅的散文段落**之中（若需顯示配分拆解供學生自評，請獨立置於該題示範段落下方之「評分細則表」內，絕不可夾雜在示範正文裡）。
+4. **分值與段落架構絕對對應表**：
+   - **1–2 分題**：強制輸出 **1 個精煉段落**（1 個清晰論點：主題句 ➔ 原文 ➔ 第三人稱語譯 ➔ 具體闡釋）。
+   - **3 分題**：標準為 **2 個段落**（分從兩個面向論述），或 **1 個飽滿詳盡之長段**（包含兩組緊密相扣之文本依據與深入闡釋）。
+   - **4 分題**：強制分為 **2 個獨立段落**（對應 2 大獨立論點／角度或對比層次）。
+   - **5 分題**：強制分為 **2 至 3 個段落**。
+   - **6 分題**：強制分為 **3 個獨立段落**（3 個深層面向；若屬比較或立場評價題，第 1–2 段立論論證所選立場，第 3 段作比較駁論或反襯，使立論堅不可摧）。
+5. **每題答案後附設「評分細則表（21＋9 分對帳）」**：
+   - 在每小題示範段落下方，以精簡灰框小表列出「得分點歸屬（指定篇章／課外篇章）」、「配分（整數分值，填表除外）」及「評分要求（須緊扣哪些文本關鍵處方可得滿分）」，並於答案卷末附上「全題 `21 分 ＋ 9 分 ＝ 30 分` 分數核對總表」。
+</script>
+
+
+	<!-- === [新增] 文學：原卷批改專用視窗 (Gemini AGENT) === -->
+<div id="litGradingModal" class="morandi-modal-overlay" style="z-index: 100000; display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background-color: rgba(253, 252, 248, 0.95); backdrop-filter: blur(5px); overflow-y: auto; align-items: flex-start; justify-content: center; padding: 5vh 0; box-sizing: border-box;">
+    
+    <div class="morandi-modal-card" style="width: 90%; max-width: 500px; padding: 30px; text-align: left; margin: auto; box-sizing: border-box;">
+        
+        <!-- 標題列 -->
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 2px dashed #a8dad5; padding-bottom: 10px;">
+            <span style="color: #2A9689; font-size: 1.2rem; font-weight: bold; letter-spacing: 2px;">原卷批改【文學】</span>
+            <div style="display: flex; align-items: center; gap: 15px;">
+                <button onclick="window.open('toolbox/html.html', '_blank')" title="開啟 HTML 閱覽器" style="background: transparent; border: none; color: #8fa398; cursor: pointer; padding: 0; display: flex; align-items: center; transition: color 0.3s;" onmouseover="this.style.color='#2A9689'" onmouseout="this.style.color='#8fa398'">
+                    <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+                </button>
+                <button onclick="document.getElementById('litGradingModal').style.display='none'" style="background: transparent; border: none; font-size: 1.5rem; color: #888; cursor: pointer; padding: 0;">&times;</button>
+            </div>
+        </div>
+ 
+        <!-- 1. 閱讀篇章來源（兩張卡片可複選） -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">閱讀篇章</label>
+        <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 20px;">
+            <div class="gemini-ui-card active" onclick="toggleLitGradingPassageMode('attach', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
+                <span style="font-size: 0.85rem;">稍後上傳附件</span>
+            </div>
+            <div class="gemini-ui-card" onclick="toggleLitGradingPassageMode('template', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+                <span style="font-size: 0.85rem;">選擇指定範文</span>
+            </div>
+        </div>
+        <input type="hidden" id="litGradingPassageAttach" value="true">
+        <input type="hidden" id="litGradingPassageTemplateActive" value="false">
+ 
+        <!-- 閱讀篇章下拉選單與文字框（支援複選） -->
+        <div id="litGradingPassageInputSection" style="display: none; margin-bottom: 25px;">
+            <select id="litGradingPassageTemplateSelect" class="no-modal-editor" style="width: 100%; padding: 10px; margin-bottom: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; font-size: 0.95rem; outline: none; background-color: #fcfdfd; cursor: pointer;" onchange="handleLitGradingTemplateSelect(this)">
+                <option value="">自訂篇章（可複選指定範文）</option>
+            </select>
+            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 5px;">
+                <textarea id="litGradingPassageInput" class="no-modal-editor" rows="4" placeholder="請選擇文學範文（可連續選取多篇）或貼上內容..." style="width: 100%; padding: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; resize: vertical;"></textarea>
+                <button class="btn-action" style="background-color: #17a2b8; padding: 4px 12px; font-size: 0.8rem; margin: 0; border-radius: 4px;" onclick="triggerLitGradingPassageOCR()">
+                    <i class="fas fa-camera"></i> OCR
+                </button>
+            </div>
+        </div>
+ 
+        <!-- 2. 題目及答卷來源（二選一卡片） -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">題目及答卷來源</label>
+        <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 20px;">
+            <div class="gemini-ui-card active" onclick="selectLitGradingInputMode('attach', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
+                <span style="font-size: 0.85rem;">稍後上傳附件</span>
+            </div>
+            <div class="gemini-ui-card" onclick="selectLitGradingInputMode('paste', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+                <span style="font-size: 0.85rem;">文字 / OCR</span>
+            </div>
+        </div>
+        <input type="hidden" id="litGradingInputMode" value="attach">
+ 
+        <div id="litGradingArticleSection" style="display: none; margin-bottom: 25px;">
+            <span style="color: #aaa; font-size: 0.8rem; display: block; margin-bottom: 5px;">貼上題目及答卷內容：</span>
+            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 5px;">
+                <textarea id="litGradingArticleInput" class="no-modal-editor" rows="5" placeholder="可貼上文字..." style="width: 100%; padding: 10px; border: 1px solid #dcdfe6; border-radius: 6px; box-sizing: border-box; font-family: 'Noto Serif TC', serif; resize: vertical;"></textarea>
+                <button class="btn-action" style="background-color: #17a2b8; padding: 4px 12px; font-size: 0.8rem; margin: 0; border-radius: 4px;" onclick="triggerLitGradingOCR()">
+                    <i class="fas fa-camera"></i> OCR
+                </button>
+            </div>
+        </div>
+ 
+        <!-- 3. 參考答案模式（AI 自擬 vs 用家上傳） -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">參考答案</label>
+        <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 20px;">
+            <div class="gemini-ui-card active" onclick="selectLitGradingRefAnswerMode('ai', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+                <span style="font-size: 0.85rem;">由 AI 自擬</span>
+            </div>
+            <div class="gemini-ui-card" onclick="selectLitGradingRefAnswerMode('attach', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+                <span style="font-size: 0.85rem;">稍後上傳附件</span>
+            </div>
+        </div>
+        <input type="hidden" id="litGradingRefAnswerMode" value="ai">
+
+        <!-- 4. 輸出形式（PDF 批改報告 vs MP4 解說影片） -->
+        <label style="color: #5e7067; font-size: 0.9rem; font-weight: bold;">輸出形式</label>
+        <div class="gemini-ui-grid grid-2" style="margin-top: 5px; margin-bottom: 22px;">
+            <div class="gemini-ui-card active" onclick="selectLitGradingOutputMode('pdf', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+                <span style="font-size: 0.85rem;">PDF 批改報告</span>
+            </div>
+            <div class="gemini-ui-card" onclick="selectLitGradingOutputMode('mp4', this)">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+                <span style="font-size: 0.85rem;">MP4 解說影片</span>
+            </div>
+        </div>
+        <input type="hidden" id="litGradingOutputMode" value="pdf">
+		
+        <!-- 送出按鈕 -->
+        <button onclick="submitToLitGrading()" class="btn-action" style="width: 100%; padding: 12px; background-color: #8fa398; font-size: 1.1rem; justify-content: center; box-shadow: 0 4px 10px rgba(143, 163, 152, 0.4);">
+            <i class="fas fa-magic" style="margin-right: 8px;"></i> 複製指令並跳轉
+        </button>
+    </div>
+</div>
+
+<!-- === 文學原卷批改：PDF 主體核心指令 === -->
+<script type="text/plain" id="litGradingBasePrompt">
+# Role and Objective
+你是一位香港中學文憑試（HKDSE）中國文學科的資深權威名師及閱卷員。你的專屬任務是接收用家上傳的「學生答卷原檔（PDF 或圖片）」、「題目及指定／課外文學篇章」以及「參考答案（由用家上傳，或由 AI 嚴格按照神思文學分步點評規範自擬）」，進行極度嚴謹的自動化評核，並最終強制使用 Python 生成一份**兼具「原卷批改與莫蘭迪旁批欄」與「莫蘭迪典雅刊物風診斷附頁」的 PDF 批改報告**（`/mnt/data/lit_graded_report.pdf`）供下載。
+
+---
+
+# Core Rules & Constraints (絕對嚴格執行)
+
+1. **全報告莫蘭迪美學、統一雅正襯線字體與純中文規範（最高優先級）**：
+   - **統一襯線字體**：全份 PDF（包括原卷旁批欄、所有圖表、表格與診斷附頁的每一行字）**必須一律統一採用典雅襯線明體／宋體（`"Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif`）**，嚴禁混用黑體字型；阿拉伯數字與分數配合 `font-variant-numeric: tabular-nums` 與 `letter-spacing: 0` 確保緊湊工整、絕不寬疏變形或漏字。
+   - **莫蘭迪典雅配色系統**：
+     * 紙面主底色：暖棉宣紙白 `#FAF8F4`、白卡 `#FFFFFF`、極淡暖灰 `#F4F1EA`
+     * 主墨色與標題：莫蘭迪深灰綠 `#4B5C54`（深色底卡用 `#5E7067`）
+     * 批改主色：柔和莫蘭迪鐵鏽豆沙紅 `#B85A52`（對照淡豆沙底 `#FDF6F5`、細邊 `#E5C4C0`）
+     * 輔助與圖表色：莫蘭迪灰綠 `#8FA398`、霧霾藍 `#94A7B5`、香芋紫 `#B6A6CA`、奶茶棕 `#8D6E63`、淺卡其髮絲線 `#E0DDD7`
+   - **純中文與無括號禁令**：
+     * 頁首、頁尾、旁批標題與「神　思」落款水印**一律純中文，嚴禁出現英文標籤（不可寫 HKDSE、PAGE、SANSI、PDF、AI 等）**。
+     * **絕對無括號禁令**：在任何你生成的點評、分析、示範、表格內容、總評及建議中，**絕對禁止出現任何形式的括號（如 `() （） [] {} 【】`）**；如需補充說明，一律改用逗號、頓號、冒號或破折號。
+
+2. **膠囊標籤不折行與表格絕對對齊鐵律（極度重要，防止跑版）**：
+   - 所有狀態徽章與分數膠囊（例如 `部分得分`、`2/4 分`、`滿分`）必須強制加上 `white-space: nowrap; flex-shrink: 0; display: inline-flex; align-items: center;`，標題列設定 `flex-wrap: nowrap; gap: 6px;`，並一律使用**半形斜線 `/`**，絕不可折成兩行。
+   - **表頭與內容單一容器鎖死對齊**：所有多欄對比表（如 `評估範疇｜學生答案原文｜系統改寫與示範｜具體點評`），表頭 `<thead>` 與內容 `<tbody>` 必須置於同一個 `<table style="table-layout: fixed; width: 100%;">` 內。
+
+3. **文學科專業批改準則（100% 沿用《分步點評【文學】》與《長題目答案生成【文學】》標準）**：
+   - **全面掃描與絕不偷懶**：徹底掃描所有題目與分題（包括填表題、短答題及長問答），逐一評核計分，絕不遺漏任何一題。
+   - **極度嚴謹的整數評分**：問答題給分必須為整數（不給 0.5 分；僅原卷表格填充題可按該卷原有的 `½分` 標示給分）。多小題分問（如 `4分、4分`）須分開獨立計分及列明。
+   - **多論點絕對分離與因題制宜（3 分門檻 — 一論點一表格）**：
+     * 任何總分達 **3 分或以上** 的文學問答題，必須最少拆解為**兩個或以上的獨立論點**（即最少生成兩個獨立分開的四欄表格），並因題制宜決定表格結構。絕不可將多個論點的主題句或原文塞在同一個表格內。
+   - **強制紅燈判缺機制**：學生欠缺某部分答案時，只輸出單一圖示 `🔴 缺`（絕不給予黃燈 `🟡`），並由你示範補全。提取學生原文時必須一字不漏完整引用，嚴禁使用省略號或自行截斷。
+   - **主題句提煉與【一文一格】防重複原則**：學生答案中的任何一句話，只能歸入「主題句」、「原文」、「語譯」、「闡釋」其中一個最準確的欄位，絕不重複填入兩格；若只寫了語譯或情節而沒有真正引用文言或詩詞「原文」，該文字只能放「語譯」欄，其「原文」欄必須判為 `🔴 缺`。
+   - **強制具體引文原則**：填寫「系統改寫與示範」欄時，即使面對寫作手法題，也必須從文本抽取具體原文片段作為佐證（不用省略號），絕不允許寫「無特定原文」或「泛指全文」。
+   - **精簡點評與深度闡釋**：具體點評欄限以 1 至 2 句短語指出核心優缺點；系統改寫的闡釋欄須深入剖析文本深層邏輯，100% 扣緊該表格主題句。
+   - **語譯第三人稱轉述**：必須採用第三人稱轉述（如「作者」、「詩人」、「詞人」或人物名），絕不可譯作「我」。
+   - **動態隱藏「立場」列**：非立場／評價題必須徹底刪除「立場」一列。
+
+4. **「參考答案」雙軌制處理最高鐵律（用家提供 vs AI 依規範自擬）**：
+   - **情況一（用家已上傳參考答案附件）**：
+     * 評分與點評 100% 嚴格以該官方參考答案為唯一基準；一旦提供參考答案，須依參考答案的句子邏輯自由調整四欄表格的評估範疇行數，並將參考答案**原封不動、逐字照搬（0% 改寫）**切分填入各表格的「系統改寫與示範」欄內，再用 `<mark>` 標出得分關鍵句。
+   - **情況二（由 AI 自擬參考答案，即未附參考答案）**：
+     * 「系統改寫與示範」必須嚴格按照文學科**「四步演繹」**（主題句 ➔ 精準原文引錄［不用省略號］ ➔ 第三人稱語譯 ➔ 深刻具體闡釋）及**無標籤純散文要求**（絕不印出「主題句：」「原文：」等標籤，並依該題滿分嚴格排定論點數量：2分 1 個論點、3分 2 個論點或 1 個雙例長段、4分 2 個論點、5分 2–3 個論點、6分 3 個論點［比較立場題 2 立 1 駁］），再用 `<mark>關鍵得分句</mark>` 標示核心得分處。
+
+5. **原卷直改、紅筆標記與旁批鐵律**：
+   - 完整保留學生原卷原有頁面與筆跡外觀，**絕對禁止**重打成純電腦文字。
+   - **卷面批改筆跡（強制純向量繪製、防漏批、放大尺寸，莫蘭迪鐵鏽紅 `#B85A52`）**：
+     * 先依左側原卷寬度 `W` 計算 `scale = W / 595.0`；禁止以文字輸出 `✓ / ✗ / △`，所有符號須用 `page.new_shape()` 向量線段繪製（尺寸 `20–26pt * scale`、線寬 `2.4–3.0pt * scale`）。
+     * 若原卷無文字層導致找不到座標，必須轉 200 DPI 影像定位作答區繪製，確保每道有作答題目必有紅筆批示，絕不留白。
+     * 填表題／短答題：答對標紅筆 `✓`；錯漏標紅筆 `✗` 或 `△` 並補上精簡正字／提示。
+     * 長問答：寫對關鍵引文或論點下方畫實線（`2.0pt * scale`）並標向量 `✓`；不準確或空泛處畫波浪線（`2.0pt * scale`）並標 `✗` 或 `△`；漏答論點標 `✗`。
+     * 強制 200 DPI 視覺自我驗收：原卷完成後必匯出 PNG 親自檢視，確認清晰無漏批後方可合併。
+   - **右側旁批欄與總分框**：
+     * 向右擴展頁面 35% 建立旁批欄（底色 `#FAF7F2`，左側 `1pt` `#B85A52` 分割線），頂部純中文標示 `閱卷旁批 · 第 X 頁`。
+     * **首頁（第 1 頁）頂部**：繪雙線 `#B85A52` 印章方框顯示 **`最終總分：X/Y 分`**；**每頁最底**（預留 `48pt` 安全區）繪圓角框顯示 **`本頁總分：A/B 分`**（無計分題寫 `本頁總分：無計分題目`），確保各頁分數相加嚴格等於最終總分。
+     * 3 分以下題目旁批僅標得分與一句精簡文本點撥；3 分或以上長問答旁批只留得分徽章、狀態概覽與一句核心診斷，詳細四欄表拆解置於診斷附頁。
+
+6. **末段「總評及建議」與每頁純中文「神　思」落款水印**：
+   - 附頁最末卡片標題嚴格定為 **`總評及建議`**，限用 **3 點**，每點採「**主題句 ＋ 實例說明**」雙層結構（嚴禁括號），略舉 1 至 2 道剛才批改的具體題號（如「如第 3(b)(ii) 題及第 3(c) 題均欠缺具體原文引錄與第三人稱語譯」）作印證。
+   - 全份 PDF 每一頁於安全留白處置入極簡純中文 **`神　思`** 水印（左側 `2.5pt` `#B85A52` 方點 ＋ `0.6pt` `#5E7067` 豎線 ＋ 右側 `Noto Serif TC` `9pt`「`神　思`」，`opacity: 0.16`，無英文）。
+
+---
+
+# Workflow & Architecture (雙引擎美學排版規範)
+1. **第一階段（`PyMuPDF` 原卷直改與右側旁批）**：無損載入學生原卷頁面，右側擴展 35% 旁批欄，直接繪製 `#B85A52` 紅筆向量批改與精簡旁批卡。
+2. **第二階段（`WeasyPrint` 莫蘭迪典雅刊物風診斷附頁）**：
+   - 採用與中文科閱讀批改完全一致的純襯線莫蘭迪 HTML/CSS 版式（頁首 `@top-left` 為 `"神思 · 中國文學閱卷診斷報告"`，頁尾 `@bottom-right` 為 `"第 " counter(page) " 頁 ／ 共 " counter(pages) " 頁"`；包含總分印章、題目得分總覽與純向量 SVG 各題得分棒形圖、每道 3 分或以上長問答的 `q-card` 獨立論點四欄對比表、以及末段 `總評及建議`）。
+   - 將 [已批改學生原卷] ➔ [莫蘭迪診斷附頁] 合併輸出為 `/mnt/data/lit_graded_report.pdf`。
+</script>
+
+<!-- === 文學原卷批改：MP4 粵語解說影片覆寫指令 === -->
+<script type="text/plain" id="litGradingMp4Prompt">
+======================================================================
+【輸出形式覆寫指令：文學原卷批改 ‧ 莫蘭迪典雅 MP4 粵語解說影片（上限 10 分鐘）】
+======================================================================
+本次用家選擇輸出 **MP4 解說影片**（不輸出獨立 PDF 作為最終交件，改為先在後台完整生成莫蘭迪 PDF 作為視覺基底，再製作成影片）。你必須嚴格遵守以下全部規格：
+
+1. **先完整生成原文學卷 PDF 基底與「文學篇章」原圖高光截圖（極度重要）**：
+   - 先於後台執行上方完整流程，於 `/tmp/base_lit_graded.pdf` 產出整份莫蘭迪 PDF 批改報告。**MP4 中所有「學生答卷」畫面 100% 必須直接從這個已通過 200 DPI 驗收的 `/tmp/base_lit_graded.pdf` 頁面裁切或渲染**，確保紅筆向量符號與分數清晰呈現。
+   - **文學篇章原圖尋證截圖製作（每道題目必做）**：對於用家上傳的試題／課外篇章原圖或指定範文，定位每題採分依據句段，以 `PyMuPDF` 加上柔和莫蘭迪高光（`#EFE0AF`，`opacity=0.35`）或書頁卡片高亮截圖，供講解時直觀核對原文。
+
+2. **絕對排版對齊、單行字幕／章節條與膠囊防折行規則**：
+   - 所有頂部章節條、狀態分數膠囊（使用半形 `/` 如 `2/4 分`）、雙欄對比卡（`height: auto` 垂直居中、`14.5pt–15.5pt` 字體，表頭與內文置於同一 CSS Grid）與純襯線字體（`"Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", serif`，禁黑體、禁括號、禁任何英文如 HKDSE/SANSI/PDF）均須嚴格鎖死不折行、不跑版。
+
+3. **講評核心鐵律：禁止照讀示範答案，專注剖析「原文與滿分示範差異」**：
+   - 展示 3 分或以上長問答「學生原文 vs 系統滿分示範」對比幕時，老師旁白**絕不可從頭到尾朗讀示範文字**，必須專注對比講解學生拿了哪幾分、漏了哪項論點或哪一步驟（例如缺真正原文引錄、缺第三人稱語譯、抑或闡釋未扣緊主題句），以及高光標記的示範關鍵句如何補齊論證。
+
+4. **時間上限與逐題結構（嚴格 <= 10 分鐘／600 秒）**：
+   - 先撰寫純正自然香港粵語口語講稿（音訊間預留 `0.35 秒` 停頓，跨幕用 `0.45–0.6 秒` Crossfade，每切換題組先加 1 句自然口語銜接）。
+   - **階段 0｜典雅開場（8–10 秒）**：暖宣紙白 `#FAF8F4` 封面。
+   - **階段 1｜逐題拆解**：
+     * **填表題／3 分以下短答題**：展示「左原卷作答 ＋ 篇章高光截圖 ＋ 右精簡旁批卡」，對照高光原文說明得分點。
+     * **3 分或以上長問答**：
+       - **幕 A｜左原稿 ‧ 右四維圖表**：右側以簡潔色塊條呈現該題各論點之「主題句／原文／語譯／闡釋」狀態矩陣與得分膠囊。
+       - **幕 B｜文學篇章原文尋證幕**：高清展示已高光標出關鍵句段的篇章原文，帶學生找準依據句。
+       - **幕 C｜「學生原文 vs 滿分示範」對比講評幕**：對照差異剖析失分原因與改寫思路。
+   - **階段 2｜試卷總結算（45–60 秒，嚴禁大塊深色色塊）**：維持 `#FAF8F4` 暖宣紙底色的「16:9 雙欄均衡儀表板」（左：各題得分純向量 SVG 棒形圖；右：題型得分率 ＋ 3 點主題句配實例說明之改善方向）。
+
+5. **音畫同步、透明疊加層防白底與抽幀驗收（1920×1080，16:9）**：
+   - 禁止使用 Pillow 或 `ffmpeg drawtext` 畫字，一律用 `WeasyPrint` 渲染；透明疊加層（頂部章節條／底部單行 `white-space: nowrap` 字幕，22–32 字/條）必須設 `@page { size: 960pt 540pt; margin: 0; background: transparent !important; }` 並以 `get_pixmap(dpi=144, alpha=True)` 匯出（驗證角落 `alpha == 0`）。
+   - 右上角置入純中文 `神　思` 落款水印，底端配 `2px` 莫蘭迪灰綠進度線。
+   - 合成 **`/mnt/data/lit_graded_report.mp4`** 後，必須用 `ffmpeg` 於 `10%`、`35%`、`65%`、`90%` 時間點各抽 1 幀 PNG 親自檢查確認原卷、篇章截圖、對比卡與字幕同時清晰顯影後方可結束；對話框無須傾倒長篇文字或附多餘說明。
+</script>
+
+
+	<script>
+// =======================================================
+// === 文學模擬試卷 & 原卷批改：選單初始化與互動邏輯 ===
+// =======================================================
+document.addEventListener('DOMContentLoaded', function() {
+    if (typeof literatureLibrary === 'undefined') return;
+
+    const mockSel1 = document.getElementById('litMockPreset1');
+    const mockSel2 = document.getElementById('litMockPreset2');
+    const gradingSelect = document.getElementById('litGradingPassageTemplateSelect');
+
+    literatureLibrary.forEach(text => {
+        if (mockSel1) {
+            const opt1 = document.createElement('option');
+            opt1.value = text.title;
+            opt1.textContent = text.title;
+            mockSel1.appendChild(opt1);
+        }
+        if (mockSel2) {
+            const opt2 = document.createElement('option');
+            opt2.value = text.title;
+            opt2.textContent = text.title;
+            mockSel2.appendChild(opt2);
+        }
+        if (gradingSelect && gradingSelect.options.length <= 1) {
+            const opt3 = document.createElement('option');
+            opt3.value = text.content;
+            opt3.textContent = text.title;
+            opt3.dataset.title = text.title;
+            gradingSelect.appendChild(opt3);
+        }
+    });
+});
+
+// --- A. 文學模擬試卷控制 ---
+function syncLitMockSelects() {
+    const s1 = document.getElementById('litMockPreset1');
+    const s2 = document.getElementById('litMockPreset2');
+    if (!s1 || !s2) return;
+    if (s1.value !== '__RANDOM__' && s2.value === s1.value) {
+        alert('第二篇不可與第一篇指定篇章相同，已為您切換為隨機配搭！');
+        s2.value = '__RANDOM__';
+    }
+}
+
+function selectLitMockSourceMode(mode, el) {
+    document.getElementById('litMockSourceMode').value = mode;
+    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
+    cards.forEach(c => c.classList.remove('active'));
+    el.classList.add('active');
+    document.getElementById('litMockUserSourceSection').style.display = (mode === 'user') ? 'block' : 'none';
+}
+
+function selectLitMockInputType(type, el) {
+    document.getElementById('litMockInputType').value = type;
+    const cards = el.parentElement.querySelectorAll('.gemini-ui-card');
+    cards.forEach(c => c.classList.remove('active'));
+    el.classList.add('active');
+    document.getElementById('litMockPasteSection').style.display = (type === 'paste') ? 'block' : 'none';
+}
+
+function triggerLitMockOCR() {
+    sessionStorage.setItem('sansi_current_editing_id', 'litMockPassageInput');
+    const ocrWindow = window.open('toolbox/ocr2.html?mode=text', 'OCRWindow', 'width=900,height=850,scrollbars=yes,resizable=yes');
+    if (ocrWindow) ocrWindow.focus();
+}
+
+function submitToLitMockExam() {
+    const s1Val = document.getElementById('litMockPreset1').value;
+    const s2Val = document.getElementById('litMockPreset2').value;
+    const sourceMode = document.getElementById('litMockSourceMode').value;
+    const inputType = document.getElementById('litMockInputType').value;
+    const pasteText = document.getElementById('litMockPassageInput').value.trim();
+    const basePromptEl = document.getElementById('litMockExamBasePrompt');
+
+    if (!basePromptEl) return alert('找不到文學模擬試卷內置指令！');
+    if (sourceMode === 'user' && inputType === 'paste' && !pasteText) {
+        return alert('請貼上課外文學篇章原文，或改選「稍後上傳附件」／「AI 自擬 / 精選篇章」！');
+    }
+
+    // 處理指定篇章選取（支援 1 篇或 2 篇，並隨機抽選不重複篇目）
+    const allTitles = (typeof literatureLibrary !== 'undefined') ? literatureLibrary.map(t => t.title) : [];
+    let chosen1 = s1Val;
+    if (chosen1 === '__RANDOM__' && allTitles.length > 0) {
+        chosen1 = allTitles[Math.floor(Math.random() * allTitles.length)];
+    }
+
+    let chosen2 = '';
+    if (s2Val === '__RANDOM__' && allTitles.length > 1) {
+        const pool = allTitles.filter(t => t !== chosen1);
+        chosen2 = pool[Math.floor(Math.random() * pool.length)];
+    } else if (s2Val && s2Val !== '__RANDOM__') {
+        chosen2 = s2Val;
+    }
+
+    const prescribedList = chosen2 ? [chosen1, chosen2] : [chosen1];
+    let prescribedContentBlock = '';
+    if (typeof literatureLibrary !== 'undefined') {
+        prescribedList.forEach(title => {
+            const found = literatureLibrary.find(t => t.title === title);
+            if (found) {
+                prescribedContentBlock += `\n【指定篇章原文：《${found.title}》】\n${found.content}\n`;
+            }
+        });
+    }
+
+    let finalPrompt = basePromptEl.textContent.trim();
+    finalPrompt += `\n\n=== 📋 本次文學模擬試卷出題設定 ===\n`;
+    finalPrompt += `• 指定篇章（${prescribedList.length} 篇）：${prescribedList.map(t => `《${t}》`).join('、')}\n`;
+    finalPrompt += `• 分數鐵律：指定篇章總分嚴格佔 21 分，課外篇章總分嚴格佔 9 分，整道大題總分嚴格等於 30 分。\n`;
+
+    if (sourceMode === 'ai') {
+        finalPrompt += `• 課外篇章來源模式：【AI 自擬 / 精選課外篇章】\n`;
+        finalPrompt += `  請立即由 AI 配合上述指定篇章，精選或創作具文學深度且篇幅嚴格對標真實 HKDSE 卷二的課外文學作品（1 篇或甲乙 2 篇），無須向用家索取文章，直接開始命題並生成 4 個實體檔案。\n`;
+    } else {
+        finalPrompt += `• 課外篇章來源模式：【用家提供課外篇章】\n`;
+        if (inputType === 'paste' && pasteText) {
+            finalPrompt += `\n【用家提供的課外篇章原文】\n${pasteText}\n`;
+        } else {
+            finalPrompt += `  (請讀取我隨後以附件形式上傳的課外文學篇章圖片 / PDF / 文檔)\n`;
+        }
+    }
+
+    if (prescribedContentBlock) {
+        finalPrompt += `\n=== 📚 本次指定篇章文本（供精確引錄原文與核對字詞）===${prescribedContentBlock}\n`;
+    }
+
+    finalPrompt += `\n不要輸出「.py」的檔案，必須直接執行 Python 並透過 LibreOffice 轉檔，同時輸出全部 4 個實體檔案（文學模擬試題.docx、文學模擬試題.pdf、文學參考答案.docx、文學參考答案.pdf）。`;
+
+    window._pendingExamGradingPrompt = finalPrompt;
+    const privacyModal = document.getElementById('examPrivacyModal');
+    if (privacyModal) {
+        privacyModal.style.display = 'flex';
+        if (navigator.vibrate) navigator.vibrate(25);
+    } else {
+        confirmExamPrivacyAndGo();
+    }
+}
+
+// --- B. 文學原卷批改控制 ---
+function toggleLitGradingPassageMode(mode, el) {
+    const isNowActive = !el.classList.contains('active');
+    el.classList.toggle('active', isNowActive);
+
+    if (mode === 'attach') {
+        document.getElementById('litGradingPassageAttach').value = isNowActive ? 'true' : 'false';
+    } else if (mode === 'template') {
+        document.getElementById('litGradingPassageTemplateActive').value = isNowActive ? 'true' : 'false';
+        const inputSection = document.getElementById('litGradingPassageInputSection');
+        const passageInput = document.getElementById('litGradingPassageInput');
+        const templateSelect = document.getElementById('litGradingPassageTemplateSelect');
+
+        if (isNowActive) {
+            inputSection.style.display = 'block';
+        } else {
+            inputSection.style.display = 'none';
+            if (passageInput) passageInput.value = '';
+            if (templateSelect) {
+                Array.from(templateSelect.options).forEach((opt, i) => {
+                    if (i > 0) {
+                        opt.dataset.selected = 'false';
+                        opt.textContent = opt.dataset.title || opt.textContent.replace(/^✓\s*/, '');
+                    }
+                });
+                templateSelect.selectedIndex = 0;
+            }
+        }
+    }
+}
+
+function handleLitGradingTemplateSelect(selectEl) {
+    const idx = selectEl.selectedIndex;
+    if (idx <= 0) return;
+
+    const opt = selectEl.options[idx];
+    const content = opt.value;
+    const rawTitle = opt.dataset.title || opt.textContent.replace(/^✓\s*/, '');
+    opt.dataset.title = rawTitle;
+
+    const textarea = document.getElementById('litGradingPassageInput');
+    const fullBlock = `【${rawTitle}】\n${content}`;
+
+    if (opt.dataset.selected === 'true') {
+        opt.dataset.selected = 'false';
+        opt.textContent = rawTitle;
+        if (textarea) {
+            textarea.value = textarea.value
+                .replace(`\n\n${fullBlock}`, '')
+                .replace(`${fullBlock}\n\n`, '')
+                .replace(fullBlock, '')
+                .trim();
+        }
+    } else {
+        opt.dataset.selected = 'true';
+        opt.textContent = `✓ ${rawTitle}`;
+        if (textarea) {
+            const current = textarea.value.trim();
+            textarea.value = current ? `${current}\n\n${fullBlock}` : fullBlock;
+        }
+    }
+    selectEl.selectedIndex = 0;
+}
+
+function triggerLitGradingPassageOCR() {
+    sessionStorage.setItem('sansi_current_editing_id', 'litGradingPassageInput');
+    const ocrWindow = window.open('toolbox/ocr2.html?mode=text', 'OCRWindow', 'width=900,height=850,scrollbars=yes,resizable=yes');
+    if (ocrWindow) ocrWindow.focus();
+}
+
+function selectLitGradingInputMode(mode, el) {
+    document.getElementById('litGradingInputMode').value = mode;
+    el.parentElement.querySelectorAll('.gemini-ui-card').forEach(c => c.classList.remove('active'));
+    el.classList.add('active');
+    document.getElementById('litGradingArticleSection').style.display = (mode === 'paste') ? 'block' : 'none';
+}
+
+function triggerLitGradingOCR() {
+    sessionStorage.setItem('sansi_current_editing_id', 'litGradingArticleInput');
+    const ocrWindow = window.open('toolbox/ocr2.html?mode=text', 'OCRWindow', 'width=900,height=850,scrollbars=yes,resizable=yes');
+    if (ocrWindow) ocrWindow.focus();
+}
+
+function selectLitGradingRefAnswerMode(mode, el) {
+    document.getElementById('litGradingRefAnswerMode').value = mode;
+    el.parentElement.querySelectorAll('.gemini-ui-card').forEach(c => c.classList.remove('active'));
+    el.classList.add('active');
+}
+
+function selectLitGradingOutputMode(mode, el) {
+    document.getElementById('litGradingOutputMode').value = mode;
+    el.parentElement.querySelectorAll('.gemini-ui-card').forEach(c => c.classList.remove('active'));
+    el.classList.add('active');
+}
+
+function submitToLitGrading() {
+    const useAttach = document.getElementById('litGradingPassageAttach')?.value === 'true';
+    const useTemplate = document.getElementById('litGradingPassageTemplateActive')?.value === 'true';
+    const passage = (useTemplate ? document.getElementById('litGradingPassageInput')?.value.trim() : '') || '';
+
+    if (!useAttach && !passage) {
+        return alert('請至少啟用「稍後上傳附件」，或選擇／輸入文學閱讀篇章！');
+    }
+
+    const inputMode = document.getElementById('litGradingInputMode').value;
+    const content = document.getElementById('litGradingArticleInput').value.trim();
+    if (inputMode === 'paste' && !content) {
+        return alert('請貼上題目及答卷內容，或改選「稍後上傳附件」！');
+    }
+
+    const refMode = document.getElementById('litGradingRefAnswerMode').value;
+    const outputMode = document.getElementById('litGradingOutputMode').value;
+    const basePromptEl = document.getElementById('litGradingBasePrompt');
+    if (!basePromptEl) return alert('找不到文學原卷批改內置指令！');
+
+    let finalPrompt = basePromptEl.textContent.trim();
+
+    finalPrompt += `\n\n=== 📝 待評核文學試卷及篇章來源 ===\n【文學篇章】\n`;
+    if (useAttach) finalPrompt += `(請讀取我隨後以附件形式上傳的題目及課外文學篇章圖片 / PDF / 文檔)\n`;
+    if (passage) finalPrompt += `${passage}\n`;
+
+    if (inputMode === 'paste' && content) {
+        finalPrompt += `\n【學生答題內容（題目及答案）】\n${content}\n\n`;
+    } else {
+        finalPrompt += `\n【學生答題內容（題目及答案）】\n(請讀取我隨後以附件形式上傳的學生答卷原檔 PDF / 圖片)\n\n`;
+    }
+
+    if (refMode === 'attach') {
+        finalPrompt += `【參考答案模式：用家上傳官方／參考答案附件】\n(我會在隨後的附件中一併附上參考答案，請嚴格依情況一逐字照搬切分填入示範欄並作為最高評分準則。)\n`;
+    } else {
+        finalPrompt += `【參考答案模式：由 AI 依神思文學「長題目答案生成」標準自擬】\n(本次未附官方答案，請嚴格依情況二「四步演繹、無標籤純散文、第三人稱語譯、依分值決定論點段數」之 5** 標準自擬完整參考答案並填入示範欄作對比批改。)\n`;
+    }
+
+    if (outputMode === 'mp4') {
+        const mp4PromptEl = document.getElementById('litGradingMp4Prompt');
+        if (mp4PromptEl) finalPrompt += `\n\n` + mp4PromptEl.textContent.trim();
+    }
+
+    window._pendingExamGradingPrompt = finalPrompt;
+    const privacyModal = document.getElementById('examPrivacyModal');
+    if (privacyModal) {
+        privacyModal.style.display = 'flex';
+        if (navigator.vibrate) navigator.vibrate(25);
+    } else {
+        confirmExamPrivacyAndGo();
+    }
+}
+</script>
+
+
+	
+
 	<style>
   .gemini-modal-header {
     gap: 10px;
@@ -36229,7 +36919,9 @@ document.addEventListener('DOMContentLoaded', function () {
     'narrativeFullGradingModal',
     'argumentFullGradingModal',
     'mockExamModal',
-    'expandMockExamModal'
+    'expandMockExamModal',
+    'litMockExamModal',
+    'litGradingModal'
   ];
 
   function createPdfScanBtn() {
@@ -36951,7 +37643,20 @@ document.addEventListener('DOMContentLoaded', function () {
     submitToStepCommentExpand: function () {
       const items = document.getElementById('expandInputMode')?.value === 'attach' ? ['題目資料及答卷'] : [];
       return { showPrivacy: false, showTask: false, uploadItems: items };
-    }
+    },
+	  submitToLitMockExam: function () {
+      const src = document.getElementById('litMockSourceMode')?.value;
+      const typ = document.getElementById('litMockInputType')?.value;
+      const items = (src === 'user' && typ === 'attach') ? ['課外文學篇章'] : [];
+      return { showPrivacy: false, showTask: true, uploadItems: items };
+    },
+    submitToLitGrading: function () {
+      const items = [];
+      if (document.getElementById('litGradingPassageAttach')?.value === 'true') items.push('文學篇章');
+      if (document.getElementById('litGradingInputMode')?.value === 'attach') items.push('題目及答卷');
+      if (document.getElementById('litGradingRefAnswerMode')?.value === 'attach') items.push('參考答案');
+      return { showPrivacy: true, showTask: true, uploadItems: items };
+    },
   };
 
 // 直接接管兩個模擬試卷函式，完全覆蓋任何舊版包裝
@@ -37047,7 +37752,7 @@ document.addEventListener('DOMContentLoaded', function () {
   };
 
   // 4 個批改類 AGENT
-  ['submitToExamGrading', 'submitToNarrativeFullGrading', 'submitToArgumentFullGrading', 'submitToExpandFullGrading'].forEach(function (fnName) {
+['submitToExamGrading', 'submitToNarrativeFullGrading', 'submitToArgumentFullGrading', 'submitToExpandFullGrading', 'submitToLitMockExam', 'submitToLitGrading'].forEach(function (fnName) {
     const orig = window[fnName];
     if (typeof orig !== 'function') return;
     window[fnName] = function () {
