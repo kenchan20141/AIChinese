@@ -324,7 +324,7 @@
   .custom-page-box input:focus { box-shadow: none; }
   .custom-page-box span { font-size: 0.84rem; color: var(--ink-muted); }
 
-  /* 課文講義模式 BAR 開關 */
+  /* 模式 BAR 開關（課文講義模式 / 教學解說模式共用） */
   .mode-bar-wrap {
     display: flex;
     align-items: center;
@@ -853,6 +853,23 @@
       </label>
       <textarea id="videoExtraFocus" rows="2" placeholder="例：強調特定角色造型、放慢節奏…"></textarea>
     </div>
+
+    <!-- 8. 教學解說模式 BAR 開關（預設圓形在左） -->
+    <div
+      class="mode-bar-wrap"
+      id="videoExplainerModeBar"
+      role="switch"
+      aria-checked="false"
+      tabindex="0"
+      onclick="toggleVideoExplainerMode()"
+      onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleVideoExplainerMode();}"
+    >
+      <span class="mode-bar-label">教學解說模式</span>
+      <span class="toggle-track" aria-hidden="true">
+        <span class="toggle-thumb"></span>
+      </span>
+    </div>
+    <input type="hidden" id="videoExplainerMode" value="0">
   </div>
 
   <!-- 主按鈕 -->
@@ -991,6 +1008,20 @@
   }
 
   /* ==================== 藝術影片模式 UI ==================== */
+  function applyVideoExplainerModeUI(isActive) {
+    const bar = document.getElementById('videoExplainerModeBar');
+    const input = document.getElementById('videoExplainerMode');
+    input.value = isActive ? '1' : '0';
+    bar.classList.toggle('active', !!isActive);
+    bar.setAttribute('aria-checked', isActive ? 'true' : 'false');
+  }
+
+  function toggleVideoExplainerMode() {
+    const current = document.getElementById('videoExplainerMode').value === '1';
+    applyVideoExplainerModeUI(!current);
+    saveFormState();
+  }
+
   function applyVisualStyleUI(style, cardEl) {
     document.getElementById('visualStyle').value = style;
     cardEl.parentElement.querySelectorAll('.ui-card').forEach(c => c.classList.remove('active'));
@@ -1068,7 +1099,8 @@
         aspectRatio: document.getElementById('aspectRatio').value,
         voiceLang: document.getElementById('voiceLang').value,
         durationInput: document.getElementById('durationInput').value,
-        videoExtraFocus: document.getElementById('videoExtraFocus').value
+        videoExtraFocus: document.getElementById('videoExtraFocus').value,
+        videoExplainerMode: document.getElementById('videoExplainerMode').value === '1'
       };
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {}
@@ -1109,6 +1141,7 @@
       if (typeof state.videoTitle === 'string') document.getElementById('videoTitle').value = state.videoTitle;
       if (typeof state.videoMaterialText === 'string') document.getElementById('videoMaterialText').value = state.videoMaterialText;
       if (typeof state.videoExtraFocus === 'string') document.getElementById('videoExtraFocus').value = state.videoExtraFocus;
+      if (typeof state.videoExplainerMode === 'boolean') applyVideoExplainerModeUI(state.videoExplainerMode);
       if (state.visualStyle) {
         const styleCard = document.querySelector(`#panelVideo .ui-card[data-style="${state.visualStyle}"]`);
         if (styleCard) applyVisualStyleUI(state.visualStyle, styleCard);
@@ -1379,6 +1412,7 @@ ${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}${materialSection}
     const aspectRatio = document.getElementById('aspectRatio').value;
     const voiceLang = document.getElementById('voiceLang').value;
     const extraFocus = document.getElementById('videoExtraFocus').value.trim();
+    const isExplainerMode = document.getElementById('videoExplainerMode').value === '1';
 
     let durationMin = parseFloat(document.getElementById('durationInput').value);
     if (isNaN(durationMin) || durationMin < 0.5) durationMin = 5;
@@ -1398,12 +1432,16 @@ ${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}${materialSection}
 
     const styleProfiles = {
       monochrome_kafka: {
-        role: '極具當代藝術館水準的實驗動畫電影導演（融合法蘭茲·卡夫卡式荒誕蝕刻美學與極簡高對比黑白動畫表現主義）、作曲家兼全自動影視製作 Agent',
+        name: '黑白蝕刻',
+        role: isExplainerMode
+          ? '兼具當代藝術館策展審美與資深人文／學科導師專業的實驗動畫電影導演（融合法蘭茲·卡夫卡式荒誕蝕刻美學與極簡高對比黑白表現主義）、作曲家兼全自動影視製作 Agent'
+          : '極具當代藝術館水準的實驗動畫電影導演（融合法蘭茲·卡夫卡式荒誕蝕刻美學與極簡高對比黑白動畫表現主義）、作曲家兼全自動影視製作 Agent',
         visualRules: `1. **純黑白暗黑當代藝術動畫（Strict Monochrome）**：
    - 融合《變形記》插畫般的**炭筆交叉排線、版畫蝕刻顆粒與荒誕異化空間**，以及極簡黑白動畫的**修長幾何剪影、大面積負空間與高對比明暗交界（Chiaroscuro，如穿透門框的刺眼純白光束）**。全片零彩色，強制鎖定黑白灰階。
    - **視覺對比張力**：以冰冷規整的幾何方格、細密排線秩序與流動異化的純黑剪影／光影形成心理與存在感的強烈對照。
 2. **後期強制黑白高對比濾鏡**：
    - 所有畫面統一鎖定 ${rSpec.res}（${rSpec.label}），FFmpeg 最終合成時強制套用去色高對比處理（\`eq=saturation=0:contrast=1.25\`）。`,
+        explainerVisualNote: `在「黑白蝕刻」視覺風格下進行教學排版時，必須將解說文字與圖解融入當代黑白美術館展牆與實驗版畫美學：**運用非對稱版面留白、純黑／灰階負空間或極柔和暗灰遮罩承載清晰易讀的純白／淺灰襯線宋體（Noto Serif TC）解說文字**，並結合**炭筆交叉排線結構圖、極簡幾何座標、純白細引導線與明暗塊面對照**來呈現概念拆解與重點歸納（嚴禁出現彩色方框、卡通人物或俗套 PPT 樣式）。`,
         scoreRules: `1. **依內容與情緒動態量身配樂（無需外部詢問，全片自動生成並嵌入）**：
    - **必須深度分析材料的情感基調與敘事轉折，配合內容決定具體曲風、調性與樂器編制**（如憂鬱孤獨、荒誕疏離、哲學沉思或壓迫張力）。可結合當代室內樂聲響（如低沉獨奏大提琴、小提琴高音泛音、弱音鋼琴 Felt Piano 或極簡環境聲效／鐘錶滴答），確保音樂情緒與故事內容高度契合。`,
         subColorZh: `&H00F5F7F7,&H000000FF,&H80000000,&H40000000`,
@@ -1412,13 +1450,17 @@ ${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}${materialSection}
         endCardBg: `靜謐全黑畫布上浮現極簡純白電影字卡`
       },
       kawauchi_film: {
-        role: '兼具藝術電影審美的頂級日本動畫導演、攝影指導、剪輯師兼全自動影視製作 Agent',
+        name: '柔光動畫',
+        role: isExplainerMode
+          ? '兼具日本當代藝術電影審美與資深人文／學科導師專業的動畫導演（融合川內倫子底片詩意美學）、攝影指導、剪輯師兼全自動影視製作 Agent'
+          : '兼具藝術電影審美的頂級日本動畫導演、攝影指導、剪輯師兼全自動影視製作 Agent',
         visualRules: `1. **川內倫子（Rinko Kawauchi）攝影風格 × 日本藝術動畫**：
    - **色彩與曝光**：全面採用川內倫子 120mm 底片的標誌性色調——**輕微過曝的高調質感（High-Key Soft Overexposure）**、乳白與粉彩般的低飽和色階（如琥珀金、淡海青、蒼白陰天灰、褪色暖陽橙、珍珠白）。
    - **光影與質感**：**極淺景深（Shallow Depth of Field）**、**柔和的逆光暈影（Dreamy Halation & Lens Bloom）**、**細膩銀鹽底片顆粒（Fine Film Grain）**。拒絕濃重死黑陰影，無論暮色、室內走廊或清晨自然景致，都要呈現出一種「**通透、易碎、光影滲透空氣**」的安靜詩意。
    - **微觀意象調度**：以穩靜的鏡頭捕捉柔和光斑流轉、風吹布料紋理、自然微塵、植物葉脈半透明逆光影與平緩水波等細膩微觀意象推動情緒。
 2. **電影底片規格鎖定**：
    - 所有畫面統一鎖定 ${rSpec.res}（${rSpec.label}），保留細膩銀鹽底片顆粒與柔和高光細節（位元率 >= 12–14Mbps）。`,
+        explainerVisualNote: `在「柔光動畫」視覺風格下進行教學排版時，必須展現日本當代藝術攝影集與美術館導讀牆般的編輯美感：**運用底片畫面的大面積柔和留白、半透明霧面色層或左右分割靜謐構圖，配搭高對比且清晰易讀的深炭灰／深松煙色襯線宋體（Noto Serif TC）解說文字與結構線條**，將重點整理、概念對比與微觀意象自然並置，兼顧教學清晰度與通透詩意（嚴禁出現死板講義框格、高飽和箭頭或商業課件風格）。`,
         scoreRules: `1. **依內容與情緒動態量身配樂（無需外部詢問，全片自動生成並嵌入）**：
    - **必須深度分析材料的情感基調與敘事氛圍，配合內容決定具體旋律、調性與樂器編制**（如憂鬱哀傷、靜謐懷舊、微光希望或克制留白），自動生成通透、富有空間呼吸感的日系藝術動畫配樂（如輕柔原音鋼琴、低音大提琴長音、泛音弦樂或極簡木吉他等），並視情節鋪墊微風、水波、室內靜寂等自然環境音效。`,
         subColorZh: `&H00F5F7F7,&H000000FF,&H80000000,&H40000000`,
@@ -1427,12 +1469,16 @@ ${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}${materialSection}
         endCardBg: `柔和過曝微光緩緩淡出至靜謐純黑／深灰電影字卡`
       },
       french_watercolor: {
-        role: '兼具文學藝術電影審美的頂級法國手繪動畫導演、美術指導、剪輯師兼全自動影視製作 Agent',
+        name: '手繪水彩',
+        role: isExplainerMode
+          ? '兼具法國當代繪本藝術電影審美與資深人文／學科導師專業的動畫導演、美術指導、剪輯師兼全自動影視製作 Agent'
+          : '兼具文學藝術電影審美的頂級法國手繪動畫導演、美術指導、剪輯師兼全自動影視製作 Agent',
         visualRules: `1. **1940 年代法國手繪水彩插畫美學（Antoine de Saint-Exupéry 原著手稿 × 復古文藝動畫）**：
    - **媒材與筆觸**：以**細膩、略帶手工不規則感的深棕色／黑褐色鋼筆墨水線條（Ink Outlines）**勾勒輪廓，搭配**半透明、帶有自然水漬邊緣與顏料暈染的水彩上色（Watercolor Washes）**。
    - **紙張底色與膠片質感**：拒絕純白數位背景或漆黑太空！全片背景統一為帶有**歲月纖維肌理的暖象牙白／米黃色粗糙水彩紙（\`#FAF6EB\`）**，色彩偏向溫潤復古繪本色系（如琥珀鵝黃 \`#F4C430\`、復古朱紅 \`#C81D25\`、柔和薰衣草紫 \`#967BB6\`、米白 \`#FDFBF7\`），疊加極細微柔和的 **16mm 復古膠片質感**；**嚴禁任何幀間抖動、畫面閃爍或人工微顫，維持靜謐穩固的繪本畫幅定格感**。
 2. **復古膠片後期校色**：
    - 所有畫面統一鎖定 ${rSpec.res}（${rSpec.label}），FFmpeg 合成時套用穩定溫潤的復古微粒與暖色調濾鏡（不可使用強閃爍噪點）：\`eq=contrast=1.02:saturation=1.04:gamma_r=1.02:gamma_b=0.98,noise=alls=4:allf=u\`。`,
+        explainerVisualNote: `在「手繪水彩」視覺風格下進行教學排版時，必須呈現如當代藝術策展手稿與繪本導讀冊般的質感：**在暖象牙白水彩紙底色上，結合復古鋼筆手繪架構草圖、手繪線條連貫脈絡與半透明水彩暈染分區，以溫潤深炭棕（\`#2B2623\`）襯線宋體（Noto Serif TC）清晰排布重點短句、結構拆解與文字批註**，字與畫錯落留白、主次分明（嚴禁出現現代數位扁平圖標、霓虹螢光高亮或商業投影片方塊）。`,
         scoreRules: `1. **依內容與情緒動態量身配樂（無需外部詢問，全片自動生成並嵌入）**：
    - **嚴禁套用單一固定曲風！必須深度分析用家提供材料的情感基調、故事走向與情緒轉折，配合內容本身決定生成甚麼音樂（曲風、調性、節奏與樂器編制）**：
      * 若內容**憂鬱、哀傷、孤寂或沉重**，須採用低沉克制的大提琴獨奏、緩慢寂寥的弱音鋼琴、低迴弦樂或極簡環境殘響，絕不可出現輕快跳脫的配樂；
@@ -1450,22 +1496,28 @@ ${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}${materialSection}
     const voiceProfiles = {
       cantonese: {
         label: '100% 地道廣東話（粵語 zh-HK）',
-        detail: `全片所有旁白與角色對白 **100% 使用地道廣東話（粵語 \`zh-HK\`）**。旁白聲線低沉溫潤、沉穩克制、吐字清晰；若腳本出現不同角色對白，須按角色年齡與性格調校合適聲線，確保粵語發音與口語語氣自然傳神。`
+        detail: isExplainerMode
+          ? `全片所有原文朗讀、教學解說旁白與全文總結 **100% 使用地道廣東話（粵語 \`zh-HK\`）**。聲線須沉穩溫潤、條理清晰、有導師娓娓道來的臨場感，吐字準確且節奏從容。`
+          : `全片所有旁白與角色對白 **100% 使用地道廣東話（粵語 \`zh-HK\`）**。旁白聲線低沉溫潤、沉穩克制、吐字清晰；若腳本出現不同角色對白，須按角色年齡與性格調校合適聲線，確保粵語發音與口語語氣自然傳神。`
       },
       english: {
         label: '100% 英語（English）',
-        detail: `全片所有旁白與角色對白 **100% 使用富有哲學滄桑感與孤獨感的慢速英語旁白（Deep, magnetic English narration，極沉穩、富有呼吸感與敘事張力）**；若有角色對白亦須統一以自然英語演繹，語速配合分鏡從容推進。`
+        detail: isExplainerMode
+          ? `全片所有原文朗讀、教學解說旁白與全文總結 **100% 使用沉穩、清晰、富學術啟發性與藝術紀錄片氣質的英語旁白（Deep, articulate, contemplative English narration）**，語速從容，賦予思考與消化空間。`
+          : `全片所有旁白與角色對白 **100% 使用富有哲學滄桑感與孤獨感的慢速英語旁白（Deep, magnetic English narration，極沉穩、富有呼吸感與敘事張力）**；若有角色對白亦須統一以自然英語演繹，語速配合分鏡從容推進。`
       },
       mandarin: {
         label: '100% 標準普通話（Mandarin zh-CN）',
-        detail: `全片所有旁白與角色對白 **100% 使用標準普通話（\`zh-CN\`）**。旁白聲線低沉、溫潤、富有磁性與文學敘事溫度，吐字清晰飽滿；若有角色對白亦須按角色性格作細緻聲線區分。`
+        detail: isExplainerMode
+          ? `全片所有原文朗讀、教學解說旁白與全文總結 **100% 使用標準普通話（\`zh-CN\`）**。聲線溫潤沉穩、層次分明、兼具文學講堂的專業深度與藝術電影旁白的克制節奏。`
+          : `全片所有旁白與角色對白 **100% 使用標準普通話（\`zh-CN\`）**。旁白聲線低沉、溫潤、富有磁性與文學敘事溫度，吐字清晰飽滿；若有角色對白亦須按角色性格作細緻聲線區分。`
       }
     };
     const vProf = voiceProfiles[voiceLang];
 
     let materialSection = "";
     if (sourceMode === 'attach') {
-      materialSection = `**創作材料來源**：請完整讀取我隨後上傳的附件檔案內容（文本／故事／參考圖等）。`;
+      materialSection = `**創作材料來源**：請完整讀取我隨後上傳的附件檔案內容（文本／講義／故事／參考圖等）。`;
     } else if (sourceMode === 'paste') {
       materialSection = `**創作材料原文**：\n\`\`\`text\n${materialText}\n\`\`\``;
     } else {
@@ -1473,8 +1525,37 @@ ${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}${materialSection}
     }
 
     let fidelityInstruction = "";
-    if (fidelityMode === 'verbatim') {
-      fidelityInstruction = `### 【材料忠實度鐵律：一字不漏模式（零刪減、零改寫）】
+    if (fidelityMode === 'verbatim' && isExplainerMode) {
+      const cantoneseVerbatimRule = (voiceLang === 'cantonese')
+        ? `       * **【書面語一字不漏轉粵語鐵律】**：若該段原文已經是粵語，必須 **100% 一字不漏照字面讀出**；**若該段原文為書面語（含現代標準書面語或文言文），必須將該段書面語逐字逐句、毫不刪減地「一字不漏轉為自然地道的粵語」**（例如按粵語語法與口語詞彙忠實逐一轉寫，完整保留每一項修飾語、細節、例證與邏輯層次），並由粵語配音員完整讀出、同步顯示於上方繁體粵語字幕（音字一致、零漏意），下方英文軌道逐句對應翻譯。`
+        : `       * 嚴禁刪減、改寫或概括該段原文；中文原文對應繁體原文軌道、英文原文對應英文軌道，並由所選語言（${vProf.label}）完整演繹讀出。`;
+
+      fidelityInstruction = `### 【材料處理方式：一字不漏 ＋ 分段教學解說（先讀原文 → 再解說 → 全文總結）】
+本片須嚴格按照以下教學流程結構推進，不可省略任何部份：
+1. **劃分結構部份**：
+   - 先將用家提供的全部材料按文意與邏輯層次**劃分為若干個清晰的「結構部份」**（例如：結構部份一、結構部份二、結構部份三……）。
+2. **每個結構部份嚴格執行「先讀後講」兩步曲**：
+   - **第一步｜一字不漏讀完該段原文**：
+     * 完整讀出該結構部份的全部原文，將全片所有結構部份的「原文朗讀段」串聯起來，必須 **100% 覆蓋材料原文、一字不漏、一字不改**。
+${cantoneseVerbatimRule}
+   - **第二步｜旁白親自開口解說該段意思**：
+     * 讀完該段原文後，停頓約 \`1.5s – 2.0s\` 作區隔，隨即**由旁白親自開口解說**這一段的意思、脈絡作用、關鍵字詞／概念含義、寫作手法或深層寓意。
+     * 解說旁白須深入淺出、條理分明、口語自然、去 AI 腔（若配音為粵語，解說亦須以自然地道粵語口吻講解）。
+3. **壓軸「全文總結」**：
+   - 在**所有結構部份的「原文朗讀 → 旁白解說」全部完成之後**，旁白必須接續進行一段清晰的**全文總結**（收束全篇中心思想、主旨昇華與整體結構脈絡），之後才進入片尾靜謐過渡與音樂淡出。`;
+    } else if (fidelityMode === 'verbatim') {
+      if (voiceLang === 'cantonese') {
+        fidelityInstruction = `### 【材料忠實度鐵律：一字不漏模式 ＋ 書面語完整轉粵語（零刪減、零漏意）】
+1. **文本與書面語轉粵語一字不漏鐵律（極重要）**：
+   - 若材料原文已經是粵語文本，必須 **100% 一字不漏、一字不改**（僅可依分鏡呼吸與單行長度拆分為逐句 Cue）。
+   - **若材料原文為書面語（含現代標準書面語或文言文），必須將該書面語逐字逐句、毫不刪減地「一字不漏轉為自然地道的粵語」**（例如按粵語語法與口語詞彙忠實逐一轉寫：「的→嘅」「在→喺」「不→唔」「這→呢」「他們→佢哋」「沒有→冇」「為甚麼→點解」等，並**完整保留原文每一句話、每一個修飾語、例證、邏輯轉折與細微語意**）。**嚴禁改寫濃縮、概括略讀或漏掉任何一句／任何一個詞彙含義！**
+   - （實作要求：請先於腳本規劃階段建立「原文 → 逐句一字不漏粵語轉寫對照表」，確保全篇轉寫後的粵語內容與原文 100% 等量齊觀、零遺漏。）
+2. **粵語配音與雙語字幕「音字一致」**：
+   - 粵語配音必須 **100% 完整讀出**轉換後的地道粵語全文，絕不可跳句或略讀。
+   - 上方繁體中文字幕軌道（\`Style: Zh\`）須**同步完整顯示對應的繁體粵語文本**（確保人聲與字幕字字吻合，且將全片所有 \`Zh\` Cue 串聯後在語意與細節上 100% 覆蓋書面語原文、零缺漏）；
+   - 下方英文字幕軌道（\`Style: Eng\`）須忠實逐句對應其英文翻譯。`;
+      } else {
+        fidelityInstruction = `### 【材料忠實度鐵律：一字不漏模式（零刪減、零改寫）】
 1. **文本與字幕一字不漏**：
    - 必須**嚴謹跟從用家提供的材料原文**，**一字不漏、一字不改**（僅可依分鏡節奏、呼吸停頓與單行長度限制拆分為逐句 Cue，**嚴禁刪減、改寫、潤飾、濃縮或省略任何字詞或標點含義**）。
    - 將全片所有 Cue 串聯後，必須與用家提供的材料原文 100% 完全吻合（自動化驗收時須執行原文串聯逐字比對，確保零漏字、零錯字）。
@@ -1482,17 +1563,43 @@ ${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}${materialSection}
    - 所選配音語言（${vProf.label}）須完整讀出材料對應的全部語句，絕不可跳段或略讀。
    - 若材料原文為中文：上方繁體中文字幕軌道必須 **一字不漏顯示材料原文**（如原文為簡體則精準轉為繁體但字詞一字不改），下方英文字幕軌道須忠實精簡對應其英文翻譯；若配音選英語，英語配音須逐句對應朗讀該英文譯文。
    - 若材料原文為英文：下方英文字幕軌道必須 **一字不漏顯示英文原文**，上方繁體中文字幕軌道須忠實逐句翻譯為流暢繁體中文；若配音選粵語或普通話，則配音須忠實演繹上方繁體中文內容。`;
+      }
     } else {
-      fidelityInstruction = `### 【材料處理方式：概括改編短片模式】
+      if (isExplainerMode) {
+        fidelityInstruction = `### 【材料處理方式：教學解說改編模式（深度拆解與剖析）】
+1. **緊扣材料進行系統化教學解說**：
+   - 深入消化用家提供的材料（如課文、理論、文章、概念或講義），提煉其**核心問題意識、結構脈絡、關鍵論點／寫作手法與深層意涵**，改寫為結構嚴謹（破題導入 → 分層解說 → 全文總結）、適配 **${durationMin} 分鐘（${totalSeconds} 秒）** 片長的高質感教學解說腳本。
+   - 旁白須深入淺出、層次清晰、言之有物，避免空洞文藝腔或堆砌詞藻，讓觀看者真正聽懂並掌握材料重點。`;
+      } else {
+        fidelityInstruction = `### 【材料處理方式：概括改編短片模式】
 1. **提煉精華與電影化敘事**：
    - 深入消化用家提供的材料，提煉當中最具畫面感、哲思或情感張力的核心脈絡、意象與關鍵情節，改寫為節奏精準、適配 **${durationMin} 分鐘（${totalSeconds} 秒）** 片長的電影級分鏡腳本與旁白／對白。
    - 畫面的鏡頭語言應負責承載留白與情緒，避免冗長說明式旁白，讓語音敘事與畫面意象相得益彰。`;
+      }
     }
 
-    return `# 系統角色與任務目標 (System Role & Objective)
-你現在是一位${sProf.role}。你的任務是根據以下材料與嚴格規範，調用你的影像生成、動畫生成、語音合成 (TTS)、原創音樂與音效生成工具，以及視頻剪輯工具（如 FFmpeg），全自動製作並輸出一部 **總時長約 ${durationMin} 分鐘（約 ${totalSeconds} 秒）** 的藝術動畫電影級短片。
+    const explainerSection = isExplainerMode ? `
+---
 
-- **作品名稱**：${title ? title : '（請依創作材料核心主題自動擬定富詩意的作品名稱）'}
+# 【教學解說模式專屬規範：教學為主、當代藝術排版為輔（不喧賓奪主）】
+本片開啟了**「教學解說模式」**，**一切設計必須以「讓觀眾清晰看懂、聽懂教學內容」為最高目標**；視覺風格必須全力服務於教學理解，**絕不可喧賓奪主**：
+
+1. **畫面解說文字與排版原則（容許適量且實質的解說文字）**：
+   - **畫面必須承載具體教學資訊**：不同於純抒情短片，本模式**容許且鼓勵於畫面中清晰呈現一定數量的教學文字**——包括結構小標、段落要點歸納、短句解析（每幕依講解節奏可配置約 15–60 字的精煉教學文字）、詞義批註、對比關係或脈絡圖解，讓學生「一邊聽、一邊在畫面上看懂重點」。
+   - **當代藝術策展排版（而非死板 PPT）**：文字必須以**當代美術館展牆說明牌（Exhibition Wall Text）、藝術畫冊雜誌編輯排版、非對稱留白、大小字級反差與極細引導線**來編排，確保版面高級耐看、主次分明；**嚴禁使用俗套 PPT 圓角方塊、高飽和螢光標記、卡通人物或商業補習廣告特效**。
+   - **與所選視覺風格深度結合**：${sProf.explainerVisualNote}
+   - **節奏與原文／解說切換**：${fidelityMode === 'verbatim' ? '「一字不漏朗讀原文」時，畫面可適度展示該段原文重點句段／節點標記配搭意象留白，幫助跟讀；進入「旁白解說」與「全文總結」時，畫面隨即展開清晰的結構拆解、概念對照或圖文批註，讓觀眾一目了然。' : '畫面隨講解進度分幕逐步展開結構與重點短句，切忌單一鏡頭一次堆砌過多密麻文字。'}
+2. **高可讀性與避讓字幕區鐵律（極重要）**：
+   - 畫面上所有教學文字必須與底圖保持高對比清晰度（必要時於文字區域保留純淨負空間或極柔和半透明遮罩），字體大小足以讓觀眾輕鬆閱讀。
+   - **安全避讓底部字幕區**：所有畫面內的解說文字、圖表與批註必須編排於**畫面上段與中段安全區（嚴禁佔用畫面最底部 20% 空間）**，確保絕不與下方雙語電影字幕（\`Zh 76px\` / \`Eng 24px\`）重疊撞車！
+3. **去 AI 腔自然教學口吻**：
+   - 所有畫面文字與口頭解說須寫得像資深導師在課堂或展廳中講解的自然語言——直白點出具體概念與邏輯因果，**嚴禁「靈魂共鳴」「張力拉滿」「詩意棲居」「時空褶皺」等空洞 AI 造詞**。` : '';
+
+    return `# 系統角色與任務目標 (System Role & Objective)
+你現在是一位${sProf.role}。你的任務是根據以下材料與嚴格規範，調用你的影像生成、動畫生成、語音合成 (TTS)、原創音樂與音效生成工具，以及視頻剪輯工具（如 FFmpeg），全自動製作並輸出一部 **總時長約 ${durationMin} 分鐘（約 ${totalSeconds} 秒）** 的${isExplainerMode ? '當代藝術風格教學解說動畫短片' : '藝術動畫電影級短片'}。
+
+- **創作模式**：${isExplainerMode ? '**教學解說模式（以教學為目標，維持「' + sProf.name + '」當代藝術排版與視覺風格）**' : '藝術電影短片模式'}
+- **作品名稱**：${title ? title : '（請依創作材料核心主題自動擬定富詩意且切題的作品名稱）'}
 - **畫面比例與技術規格**：**${rSpec.res}（${rSpec.label}）**，24fps 電影幀率，H.264 編碼，High Profile，位元率 >= 12–14Mbps。
 - **配音語言**：${vProf.label}。
 - **最終輸出格式**：標準 \`.mp4\` 檔案（請以作品英文/拼音命名輸出，如 \`Final_Art_Animation.mp4\`）。
@@ -1503,6 +1610,7 @@ ${extraFocus ? `- **特別要求**：${extraFocus}\n` : ''}
 ${materialSection}
 
 ${fidelityInstruction}
+${explainerSection}
 
 ---
 
@@ -1558,9 +1666,9 @@ ${sProf.scoreRules}
 
 # 六、 執行步驟與自動化驗收清單 (Checklist)
 1. **逐鏡腳本與時間軸規劃**：先將全片拆分為完整分鏡序列與雙語 Cue 清單，計算語音＋四級停頓＋片尾 \`${transitionSeconds}s\` 過渡時間，確保總時長精準落於 **${totalSeconds} 秒左右**（容許誤差 ±5%）。
-2. **畫面極致穩定驗收**：逐段檢視輸出影片，確認全片**無任何鏡頭搖晃、像素抖動、閃爍或畫面扭曲**，運鏡平穩沉靜、觀看完全不頭暈。
+2. **畫面穩定與教學排版驗收**：逐段檢視輸出影片，確認全片**無任何鏡頭搖晃、像素抖動、閃爍或畫面扭曲**，運鏡平穩沉靜、觀看完全不頭暈${isExplainerMode ? '；並核對畫面中的解說文字與圖解排版**清晰易讀、切中教學重點、完全置於底部 20% 字幕區上方（無任何重疊遮擋）**，且維持「' + sProf.name + '」的當代藝術排版質感、不喧賓奪主，無俗套投影片感' : ''}。
 3. **停頓與片尾實測**：檢查音軌波形與時間軸，確認逗號 < 句號 < 分段 < **獨句成段前後停頓**，且最後一句說畢後確有數秒含背景音樂的過渡及最後 \`3.6s\` 淡出。
-4. **雙語字幕驗收**：確認 \`Style: Zh\` 為 **\`56pt\`、\`MarginV=76\`**，\`Style: Eng\` 為 **\`45pt\`、\`MarginV=24\`**，全片單行無折行、兩行緊密貼合無重疊；若為一字不漏模式，須完成原文串聯零誤差核對。
+4. **雙語字幕與結構驗收**：確認 \`Style: Zh\` 為 **\`56pt\`、\`MarginV=76\`**，\`Style: Eng\` 為 **\`45pt\`、\`MarginV=24\`**，全片單行無折行、兩行緊密貼合無重疊；${fidelityMode === 'verbatim' ? (isExplainerMode ? '並須核對各結構部份確依「先一字不漏讀完該段原文 → 旁白解說該段意思」順序推進且壓軸設有全文總結，' + (voiceLang === 'cantonese' ? '且原文朗讀部份已將書面語 100% 一字不漏轉為地道粵語、音字一致無漏意' : '且所有原文朗讀部份串聯後與原文 100% 完全吻合無誤差') : (voiceLang === 'cantonese' ? '並須完成**原文（含書面語）→ 逐句一字不漏粵語轉寫對照驗收**，確保全篇無漏句、無漏意、人聲與粵語字幕 100% 一致' : '並須完成原文串聯零誤差核對')) : '確保字幕與配音同步自然'}。
 5. **輸出交付**：合成並交付最終標準 \`.mp4\` 成片。`;
   }
 
@@ -1579,6 +1687,7 @@ ${sProf.scoreRules}
         return;
       }
 
+      const isExplainer = document.getElementById('videoExplainerMode').value === '1';
       pendingPromptText = buildVideoPrompt();
       const styleNameMap = {
         monochrome_kafka: '黑白蝕刻',
@@ -1586,9 +1695,11 @@ ${sProf.scoreRules}
         french_watercolor: '手繪水彩'
       };
       const chosenStyle = styleNameMap[document.getElementById('visualStyle').value] || '';
-      document.getElementById('guardHeadTitle').textContent = `行前確認 · ${chosenStyle}`;
+      document.getElementById('guardHeadTitle').textContent = isExplainer
+        ? `行前確認 · ${chosenStyle}（教學解說）`
+        : `行前確認 · ${chosenStyle}`;
       document.getElementById('guardUploadTitle').textContent = '上傳製作材料';
-      document.getElementById('guardUploadDesc').textContent = '進入後請附上文稿、故事或參考檔案';
+      document.getElementById('guardUploadDesc').textContent = '進入後請附上文稿、講義、故事或參考檔案';
       document.getElementById('guardTaskDesc').textContent = '須開啟任務模式方能執行影像生成與剪輯輸出';
 
       const needUpload = (sourceMode === 'attach' || sourceMode === 'both');
